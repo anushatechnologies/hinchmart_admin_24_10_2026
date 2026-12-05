@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import {
   LifeBuoy,
   Search,
@@ -14,7 +14,6 @@ import {
   ExternalLink,
   MessageSquare,
   User,
-  Building2,
   ShoppingCart,
   Sparkles,
   Plus,
@@ -29,7 +28,6 @@ import {
   updateCustomerTicketStatus,
   createCustomerTicket,
 } from "../api/customerTicketApi";
-import { getAdminSellerTickets } from "../api/sellerTicketApi";
 import { getBuyers } from "../api/buyerApi";
 import { useToast } from "../components/ToastContext";
 import { formatTimeAgo, parseTicketDate } from "../utils/dateUtils";
@@ -80,6 +78,14 @@ const CANNED_CUSTOMER_RESPONSES = [
   },
 ];
 
+const computeTicketCounts = (list, totalOverride) => ({
+  total: typeof totalOverride === "number" ? totalOverride : list.length,
+  open: list.filter((t) => t.status === "OPEN").length,
+  inProgress: list.filter((t) => t.status === "IN_PROGRESS").length,
+  resolved: list.filter((t) => t.status === "RESOLVED").length,
+  closed: list.filter((t) => t.status === "CLOSED").length,
+});
+
 export default function CustomerTickets() {
   const toast = useToast();
   const navigate = useNavigate();
@@ -98,8 +104,18 @@ export default function CustomerTickets() {
   const [customerFilter, setCustomerFilter] = useState("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage] = useState(1);
+  const limit = 20;
   const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 1 });
-  const [sellerTicketsCount, setSellerTicketsCount] = useState(0);
+
+  const [counts, setCounts] = useState({
+    total: 0,
+    open: 0,
+    inProgress: 0,
+    resolved: 0,
+    closed: 0,
+  });
+  const countsDirtyRef = useRef(true);
+  const prevHasClientFilterRef = useRef(false);
 
   // Reply Composer
   const [replyContent, setReplyContent] = useState("");
@@ -127,41 +143,138 @@ export default function CustomerTickets() {
   // Auto-scroll thread ref
   const threadScrollRef = useRef(null);
 
+  const fetchAllCustomerTicketsForParams = async (queryParams) => {
+    const firstRes = await getAdminCustomerTickets({ ...queryParams, page: 1, limit: 1000 });
+    const firstList = firstRes?.data || [];
+    const total = firstRes?.pagination?.total ?? firstList.length;
+
+    let allItems = [...firstList];
+    const serverLimit = firstRes?.pagination?.limit || firstList.length;
+    const totalPages = firstRes?.pagination?.totalPages || 1;
+
+    if (allItems.length < total && totalPages > 1 && serverLimit > 0) {
+      const maxPagesToFetch = Math.min(totalPages, 10);
+      const remainingRequests = [];
+      for (let p = 2; p <= maxPagesToFetch; p += 1) {
+        remainingRequests.push(getAdminCustomerTickets({ ...queryParams, page: p, limit: serverLimit }));
+      }
+      const remainingResponses = await Promise.all(remainingRequests);
+      for (const res of remainingResponses) {
+        allItems = allItems.concat(res?.data || []);
+      }
+    }
+
+    return { items: allItems, total };
+  };
+
+  const loadStatusCounts = async (baseParams) => {
+    try {
+      const { items, total } = await fetchAllCustomerTicketsForParams({
+        ...baseParams,
+        status: "ALL",
+      });
+      setCounts(computeTicketCounts(items, total));
+    } catch (countErr) {
+      console.warn("Failed to load customer ticket counts:", countErr?.message);
+    }
+  };
+
   // Fetch tickets
-  const fetchTickets = async (isManualRefresh = false) => {
+  const fetchTickets = async (isManualRefresh = false, options = {}) => {
+    const { refreshCounts = isManualRefresh } = options;
+    const shouldRefreshCounts = refreshCounts || countsDirtyRef.current;
+    countsDirtyRef.current = false;
+
+    const isFilteredRequest =
+      statusFilter !== "ALL" ||
+      categoryFilter !== "ALL" ||
+      customerFilter !== "ALL" ||
+      priorityFilter !== "ALL" ||
+      Boolean(searchQuery.trim());
+
     try {
       if (isManualRefresh) setRefreshing(true);
       else setLoading(true);
 
-      const params = {
-        status: statusFilter,
-        page,
-        limit: 20,
-      };
-      if (categoryFilter !== "ALL") params.category = categoryFilter;
-      if (customerFilter !== "ALL") params.customerId = customerFilter;
+      const baseParams = {};
+      if (categoryFilter !== "ALL") baseParams.category = categoryFilter;
+      if (customerFilter !== "ALL") baseParams.customerId = customerFilter;
 
-      // Fetch customer tickets and seller tickets count in parallel
-      const [res, sellerRes] = await Promise.allSettled([
-        getAdminCustomerTickets(params),
-        getAdminSellerTickets({ limit: 1 }),
-      ]);
+      const ticketRequest = isFilteredRequest
+        ? fetchAllCustomerTicketsForParams({ ...baseParams, status: statusFilter })
+        : getAdminCustomerTickets({ ...baseParams, status: "ALL", page, limit });
 
-      if (sellerRes.status === "fulfilled") {
-        const sTotal = sellerRes.value?.pagination?.total ?? sellerRes.value?.data?.length ?? 0;
-        setSellerTicketsCount(sTotal);
-      }
+      const [res] = await Promise.allSettled([ticketRequest]);
 
       if (res.status === "fulfilled") {
-        const list = res.value?.data || [];
-        setTickets(list);
-        setPagination(res.value?.pagination || { page: 1, limit: 20, total: list.length, totalPages: 1 });
+        if (isFilteredRequest) {
+          const { items, total } = res.value;
+          setTickets(items);
+          setPagination({
+            page,
+            limit,
+            total: items.length,
+            totalPages: Math.max(1, Math.ceil(items.length / limit)),
+          });
 
-        if (selectedTicketId) {
-          loadTicketDetail(selectedTicketId, false);
-        } else if (list.length > 0 && typeof window !== "undefined" && window.innerWidth > 1100) {
-          setSelectedTicketId(list[0].ticketId);
-          setSelectedTicket(list[0]);
+          if (shouldRefreshCounts) {
+            if (statusFilter === "ALL") {
+              setCounts(computeTicketCounts(items, total));
+            } else {
+              loadStatusCounts(baseParams);
+            }
+          }
+
+          if (selectedTicketId) {
+            loadTicketDetail(selectedTicketId, false);
+          } else if (items.length > 0 && typeof window !== "undefined" && window.innerWidth > 1100) {
+            setSelectedTicketId(items[0].ticketId);
+            setSelectedTicket(items[0]);
+          }
+        } else {
+          const list = res.value?.data || [];
+          const total = res.value?.pagination?.total ?? list.length;
+
+          if (total <= limit && list.length < total) {
+            const { items } = await fetchAllCustomerTicketsForParams({ ...baseParams, status: "ALL" });
+            setTickets(items);
+            setPagination({ page: 1, limit, total: items.length, totalPages: 1 });
+            if (shouldRefreshCounts) {
+              setCounts(computeTicketCounts(items, total));
+            }
+            if (selectedTicketId) {
+              loadTicketDetail(selectedTicketId, false);
+            } else if (items.length > 0 && typeof window !== "undefined" && window.innerWidth > 1100) {
+              setSelectedTicketId(items[0].ticketId);
+              setSelectedTicket(items[0]);
+            }
+          } else {
+            setTickets(list);
+            setPagination({
+              page: res.value?.pagination?.page || page,
+              limit: res.value?.pagination?.limit || limit,
+              total,
+              totalPages:
+                total <= limit
+                  ? 1
+                  : res.value?.pagination?.totalPages || Math.max(1, Math.ceil(total / limit)),
+            });
+
+            if (shouldRefreshCounts) {
+              if (page === 1 && list.length >= total) {
+                setCounts(computeTicketCounts(list, total));
+              } else {
+                loadStatusCounts(baseParams);
+              }
+            }
+
+            if (selectedTicketId) {
+              loadTicketDetail(selectedTicketId, false);
+            } else if (list.length > 0 && typeof window !== "undefined" && window.innerWidth > 1100) {
+              setSelectedTicketId(list[0].ticketId);
+              setSelectedTicket(list[0]);
+            }
+          }
         }
       } else {
         throw res.reason;
@@ -214,6 +327,18 @@ export default function CustomerTickets() {
     fetchTickets();
   }, [statusFilter, categoryFilter, customerFilter, page]);
 
+  useEffect(() => {
+    const hasClientFilter = priorityFilter !== "ALL" || Boolean(searchQuery.trim());
+    if (hasClientFilter === prevHasClientFilterRef.current) return;
+    prevHasClientFilterRef.current = hasClientFilter;
+
+    if (hasClientFilter && pagination.total > tickets.length) {
+      fetchTickets(false, { refreshCounts: false });
+    } else if (!hasClientFilter && statusFilter === "ALL" && categoryFilter === "ALL" && customerFilter === "ALL" && tickets.length > limit) {
+      fetchTickets(false, { refreshCounts: false });
+    }
+  }, [priorityFilter, searchQuery]);
+
   // When selectedTicketId changes, fetch details
   useEffect(() => {
     if (selectedTicketId) {
@@ -226,13 +351,13 @@ export default function CustomerTickets() {
   // Auto-polling every 10 seconds to refresh open conversations
   useEffect(() => {
     const pollInterval = setInterval(() => {
-      fetchTickets(true);
+      fetchTickets(true, { refreshCounts: true });
       if (selectedTicketId) {
         loadTicketDetail(selectedTicketId, false);
       }
     }, 10000);
     return () => clearInterval(pollInterval);
-  }, [selectedTicketId, statusFilter, categoryFilter, customerFilter, page]);
+  }, [selectedTicketId, statusFilter, categoryFilter, customerFilter, priorityFilter, searchQuery, page]);
 
   // Scroll to bottom of message thread
   useEffect(() => {
@@ -269,18 +394,40 @@ export default function CustomerTickets() {
     });
   }, [tickets, priorityFilter, searchQuery]);
 
+  const useClientPagination =
+    statusFilter !== "ALL" ||
+    categoryFilter !== "ALL" ||
+    customerFilter !== "ALL" ||
+    priorityFilter !== "ALL" ||
+    Boolean(searchQuery.trim());
+
+  const displayTotal = useClientPagination
+    ? filteredTickets.length
+    : pagination.total || filteredTickets.length;
+  const displayTotalPages = useClientPagination
+    ? Math.max(1, Math.ceil(filteredTickets.length / limit))
+    : displayTotal <= limit
+      ? 1
+      : pagination.totalPages || Math.max(1, Math.ceil(displayTotal / limit));
+  const effectivePage = Math.min(page, displayTotalPages);
+  const displayedTickets = useClientPagination
+    ? filteredTickets.slice((effectivePage - 1) * limit, effectivePage * limit)
+    : filteredTickets;
+
   // Stats computation
   const stats = useMemo(() => {
-    const total = pagination.total || tickets.length;
-    const open = tickets.filter((t) => t.status === "OPEN").length;
-    const inProgress = tickets.filter((t) => t.status === "IN_PROGRESS").length;
-    const resolved = tickets.filter((t) => t.status === "RESOLVED" || t.status === "CLOSED").length;
-    return { total, open, inProgress, resolved };
-  }, [tickets, pagination]);
+    return {
+      total: counts.total,
+      open: counts.open,
+      inProgress: counts.inProgress,
+      resolved: counts.resolved + counts.closed,
+    };
+  }, [counts]);
 
   // Handle status update
   const handleStatusChange = async (newStatus) => {
     if (!selectedTicket) return;
+    const oldStatus = selectedTicket.status;
     try {
       await updateCustomerTicketStatus(selectedTicket.ticketId, {
         status: newStatus,
@@ -289,6 +436,18 @@ export default function CustomerTickets() {
       setTickets((prev) =>
         prev.map((t) => (t.ticketId === selectedTicket.ticketId ? { ...t, status: newStatus } : t))
       );
+      if (oldStatus !== newStatus) {
+        const statusKey = (s) =>
+          s === "OPEN" ? "open" : s === "IN_PROGRESS" ? "inProgress" : s === "RESOLVED" ? "resolved" : s === "CLOSED" ? "closed" : null;
+        setCounts((prev) => {
+          const next = { ...prev };
+          const dec = statusKey(oldStatus);
+          const inc = statusKey(newStatus);
+          if (dec) next[dec] = Math.max(0, next[dec] - 1);
+          if (inc) next[inc] += 1;
+          return next;
+        });
+      }
       toast.success(`Ticket #${selectedTicket.ticketNumber} marked as ${newStatus}`);
     } catch (err) {
       toast.error(err?.response?.data?.message || err?.message || "Failed to update status");
@@ -402,7 +561,8 @@ export default function CustomerTickets() {
         orderId: "",
         message: "",
       });
-      fetchTickets(true);
+      countsDirtyRef.current = true;
+      fetchTickets(true, { refreshCounts: true });
       if (newTicket.ticketId) {
         setSelectedTicketId(newTicket.ticketId);
       }
@@ -415,36 +575,16 @@ export default function CustomerTickets() {
 
   return (
     <div className="page-content tickets-container">
-      {/* Support Desk Switcher (Seller vs Customer) */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
-        <div className="support-desk-switcher">
-          <Link
-            to="/admin/seller-tickets"
-            className="desk-switch-tab seller"
-            title="Switch to Seller Support Desk"
-          >
-            <div className="desk-switch-icon-box seller">
-              <Building2 size={16} />
-            </div>
-            <div className="desk-switch-text">
-              <span className="desk-switch-title">Seller Support Desk</span>
-              <span className="desk-switch-sub">Merchants & Payouts</span>
-            </div>
-            {sellerTicketsCount > 0 ? (
-              <span className="desk-switch-badge seller">{sellerTicketsCount}</span>
-            ) : null}
-          </Link>
-
-          <div className="desk-switch-tab customer active" title="Currently viewing Customer Support Desk">
-            <div className="desk-switch-icon-box customer">
-              <User size={16} />
-            </div>
-            <div className="desk-switch-text">
-              <span className="desk-switch-title">Customer Support Desk</span>
-              <span className="desk-switch-sub">Buyer Orders & Quality</span>
-            </div>
-            <span className="desk-switch-badge customer">{stats.total}</span>
-          </div>
+      {/* 1. Header & Title */}
+      <div className="tickets-header-wrap">
+        <div className="tickets-title-group">
+          <h1>
+            <LifeBuoy size={28} style={{ color: "#2563eb" }} />
+            Customer Support Tickets
+          </h1>
+          <p>
+            Track buyer disputes, product poor quality complaints, order delivery delays, and refund / return requests.
+          </p>
         </div>
 
         <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
@@ -459,25 +599,12 @@ export default function CustomerTickets() {
 
           <button
             className="btn-icon-refresh"
-            onClick={() => fetchTickets(true)}
+            onClick={() => fetchTickets(true, { refreshCounts: true })}
             disabled={refreshing}
             title="Refresh tickets"
           >
             <RefreshCw size={17} className={refreshing ? "spin-icon" : ""} />
           </button>
-        </div>
-      </div>
-
-      {/* 1. Header & Title */}
-      <div className="tickets-header-wrap" style={{ marginTop: "4px" }}>
-        <div className="tickets-title-group">
-          <h1>
-            <LifeBuoy size={28} style={{ color: "#2563eb" }} />
-            Customer Support Tickets
-          </h1>
-          <p>
-            Track buyer disputes, product poor quality complaints, order delivery delays, and refund / return requests.
-          </p>
         </div>
       </div>
 
@@ -528,23 +655,28 @@ export default function CustomerTickets() {
       <div className="tickets-filter-card">
         {/* Status Tabs */}
         <div className="status-tabs-row">
-          {STATUS_TABS.map((tab) => (
-            <button
-              key={tab.key}
-              className={`status-tab-btn ${statusFilter === tab.key ? "active" : ""}`}
-              onClick={() => {
-                setStatusFilter(tab.key);
-                setPage(1);
-              }}
-            >
-              {tab.label}
-              {tab.key !== "ALL" && (
-                <span className="status-tab-count">
-                  {tickets.filter((t) => t.status === tab.key).length}
-                </span>
-              )}
-            </button>
-          ))}
+          {STATUS_TABS.map((tab) => {
+            const tabCount =
+              tab.key === "OPEN" ? counts.open :
+              tab.key === "IN_PROGRESS" ? counts.inProgress :
+              tab.key === "RESOLVED" ? counts.resolved :
+              tab.key === "CLOSED" ? counts.closed : 0;
+            return (
+              <button
+                key={tab.key}
+                className={`status-tab-btn ${statusFilter === tab.key ? "active" : ""}`}
+                onClick={() => {
+                  setStatusFilter(tab.key);
+                  setPage(1);
+                }}
+              >
+                {tab.label}
+                {tab.key !== "ALL" && (
+                  <span className="status-tab-count">{tabCount}</span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {/* Search & Dropdown Filters */}
@@ -555,7 +687,10 @@ export default function CustomerTickets() {
               type="text"
               placeholder="Search by ticket #, customer name, email, subject, product, or order ID..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(1);
+              }}
             />
           </div>
 
@@ -565,6 +700,7 @@ export default function CustomerTickets() {
               <select
                 value={categoryFilter}
                 onChange={(e) => {
+                  countsDirtyRef.current = true;
                   setCategoryFilter(e.target.value);
                   setPage(1);
                 }}
@@ -581,7 +717,10 @@ export default function CustomerTickets() {
             <div className="select-filter-wrap">
               <select
                 value={priorityFilter}
-                onChange={(e) => setPriorityFilter(e.target.value)}
+                onChange={(e) => {
+                  setPriorityFilter(e.target.value);
+                  setPage(1);
+                }}
               >
                 {PRIORITIES.map((p) => (
                   <option key={p.value} value={p.value}>
@@ -596,6 +735,7 @@ export default function CustomerTickets() {
               <select
                 value={customerFilter}
                 onChange={(e) => {
+                  countsDirtyRef.current = true;
                   setCustomerFilter(e.target.value);
                   setPage(1);
                 }}
@@ -622,7 +762,7 @@ export default function CustomerTickets() {
           </div>
 
           <div className="ticket-cards-scroll">
-            {filteredTickets.length === 0 ? (
+            {displayedTickets.length === 0 ? (
               <div style={{ padding: "40px 20px", textAlign: "center", color: "#94a3b8" }}>
                 <MessageSquare size={36} style={{ margin: "0 auto 10px", opacity: 0.5 }} />
                 <p style={{ fontWeight: 600 }}>No customer support tickets found</p>
@@ -646,7 +786,7 @@ export default function CustomerTickets() {
                 </button>
               </div>
             ) : (
-              filteredTickets.map((ticket) => {
+              displayedTickets.map((ticket) => {
                 const isSelected = selectedTicketId === ticket.ticketId;
                 const statusClass = (ticket.status || "open").toLowerCase();
                 const priorityClass = (ticket.priority || "medium").toLowerCase();
@@ -712,23 +852,23 @@ export default function CustomerTickets() {
           </div>
 
           {/* Pagination Footer */}
-          {pagination.totalPages > 1 && (
+          {displayTotalPages > 1 && (
             <div className="tickets-pagination-bar">
               <span>
-                Page {pagination.page} of {pagination.totalPages} ({pagination.total} total)
+                Page {effectivePage} of {displayTotalPages} ({displayTotal} total)
               </span>
               <div className="pagination-nav-btns">
                 <button
                   className="page-btn"
-                  disabled={pagination.page <= 1}
+                  disabled={effectivePage <= 1}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
                 >
                   <ChevronLeft size={16} />
                 </button>
                 <button
                   className="page-btn"
-                  disabled={pagination.page >= pagination.totalPages}
-                  onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
+                  disabled={effectivePage >= displayTotalPages}
+                  onClick={() => setPage((p) => Math.min(displayTotalPages, p + 1))}
                 >
                   <ChevronRight size={16} />
                 </button>

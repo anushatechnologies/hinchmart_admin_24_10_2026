@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Search,
@@ -27,6 +27,7 @@ import {
   ChevronRight,
   Navigation,
   Printer,
+  Wallet,
 } from "lucide-react";
 import {
   getOrders,
@@ -34,9 +35,13 @@ import {
   cancelOrder,
   downloadOrderInvoice,
   previewOrderInvoicePdf,
+  applyCodCollectionResult,
+  canRecordCodCollection,
+  isCodCollectionFlagged,
 } from "../api/orderApi";
 import { subscribeDataUpdate } from "../api/dataStore";
 import { useToast } from "../components/ToastContext";
+import CodCollectionModal, { CodCollectionStatusBanner } from "../components/CodCollectionModal";
 import "../styles/pages.css";
 import "../styles/products.css";
 
@@ -61,6 +66,20 @@ const CARRIER_PRESETS = [
   "Gati KWE",
   "Internal Fleet Transport",
 ];
+
+const getOrderStatus = (o) => (o.orderStatus || o.status || "PLACED").toUpperCase();
+const getPaymentStatus = (o) => (o.paymentStatus || o.payment || "PAID").toUpperCase();
+
+const computeStatusCounts = (list, totalOverride) => ({
+  total: typeof totalOverride === "number" ? totalOverride : list.length,
+  placed: list.filter((o) => getOrderStatus(o) === "PLACED").length,
+  confirmed: list.filter((o) => getOrderStatus(o) === "CONFIRMED").length,
+  loaded: list.filter((o) => getOrderStatus(o) === "LOADED").length,
+  dispatched: list.filter((o) => getOrderStatus(o) === "DISPATCHED").length,
+  inTransit: list.filter((o) => getOrderStatus(o) === "IN_TRANSIT").length,
+  delivered: list.filter((o) => getOrderStatus(o) === "DELIVERED").length,
+  cancelled: list.filter((o) => getOrderStatus(o) === "CANCELLED").length,
+});
 
 export default function Orders() {
   const navigate = useNavigate();
@@ -90,8 +109,23 @@ export default function Orders() {
   const [sellerFilter, setSellerFilter] = useState("");
   const [showFilters, setShowFilters] = useState(false);
 
+  // Separate stable status counts (independent of active status tab / page)
+  const [counts, setCounts] = useState({
+    total: 0,
+    placed: 0,
+    confirmed: 0,
+    loaded: 0,
+    dispatched: 0,
+    inTransit: 0,
+    delivered: 0,
+    cancelled: 0,
+  });
+  const countsDirtyRef = useRef(true);
+  const prevHasSearchRef = useRef(false);
+
   // Dynamic View / Logistics Modal State
   const [selectedOrder, setSelectedOrder] = useState(null);
+  const [codOrder, setCodOrder] = useState(null);
   const [statusUpdating, setStatusUpdating] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelForm, setCancelForm] = useState({
@@ -139,34 +173,136 @@ export default function Orders() {
     }
   }, [selectedOrder]);
 
-  const loadOrders = async (targetPage = page) => {
+  const fetchAllOrdersForParams = async (queryParams) => {
+    const firstPageData = await getOrders({ ...queryParams, page: 1, limit: 1000 });
+    const firstList = Array.isArray(firstPageData)
+      ? firstPageData
+      : firstPageData.orders || firstPageData.data || [];
+    const total = firstPageData?.pagination?.total ?? firstList.length;
+
+    let allItems = [...firstList];
+    const serverLimit = firstPageData?.pagination?.limit || firstList.length;
+    const totalPages = firstPageData?.pagination?.totalPages || 1;
+
+    if (allItems.length < total && totalPages > 1 && serverLimit > 0) {
+      const maxPagesToFetch = Math.min(totalPages, 10);
+      const remainingRequests = [];
+      for (let p = 2; p <= maxPagesToFetch; p += 1) {
+        remainingRequests.push(getOrders({ ...queryParams, page: p, limit: serverLimit }));
+      }
+      const remainingResponses = await Promise.all(remainingRequests);
+      for (const res of remainingResponses) {
+        const pageList = Array.isArray(res) ? res : res.orders || res.data || [];
+        allItems = allItems.concat(pageList);
+      }
+    }
+
+    return { items: allItems, total };
+  };
+
+  const loadStatusCounts = async (baseParams) => {
+    try {
+      const { items, total } = await fetchAllOrdersForParams(baseParams);
+      setCounts(computeStatusCounts(items, total));
+    } catch (countErr) {
+      console.error("Failed to load order status counts:", countErr);
+    }
+  };
+
+  const loadOrders = async (targetPage = page, options = {}) => {
+    const { refreshCounts = false, filterOverrides = null } = options;
+    const activeSearch = filterOverrides?.search ?? search;
+    const activeStatus = filterOverrides?.statusFilter ?? statusFilter;
+    const activePayment = filterOverrides?.paymentFilter ?? paymentFilter;
+    const activeBuyer = filterOverrides?.buyerFilter ?? buyerFilter;
+    const activeSeller = filterOverrides?.sellerFilter ?? sellerFilter;
+    const activeDateFrom = filterOverrides?.dateFrom ?? dateFrom;
+    const activeDateTo = filterOverrides?.dateTo ?? dateTo;
+
+    const shouldRefreshCounts = refreshCounts || countsDirtyRef.current;
+    countsDirtyRef.current = false;
+
+    const isFilteredRequest =
+      Boolean(activeSearch.trim()) ||
+      activeStatus !== "ALL" ||
+      activePayment !== "ALL" ||
+      Boolean(activeBuyer) ||
+      Boolean(activeSeller) ||
+      Boolean(activeDateFrom) ||
+      Boolean(activeDateTo);
+
     try {
       setLoading(true);
       setError("");
-      const params = {
-        page: targetPage,
-        limit,
-      };
-      if (statusFilter !== "ALL") params.status = statusFilter;
-      if (paymentFilter !== "ALL") params.paymentStatus = paymentFilter;
-      if (buyerFilter) params.buyer = buyerFilter;
-      if (sellerFilter) params.seller = sellerFilter;
-      if (dateFrom) params.dateFrom = dateFrom;
-      if (dateTo) params.dateTo = dateTo;
 
-      const data = await getOrders(params);
-      const list = Array.isArray(data) ? data : data.orders || data.data || [];
-      setOrders(list);
+      const baseParams = {};
+      if (activePayment !== "ALL") baseParams.paymentStatus = activePayment;
+      if (activeBuyer) baseParams.buyer = activeBuyer;
+      if (activeSeller) baseParams.seller = activeSeller;
+      if (activeDateFrom) baseParams.dateFrom = activeDateFrom;
+      if (activeDateTo) baseParams.dateTo = activeDateTo;
 
-      if (data?.pagination) {
-        setPaginationInfo(data.pagination);
-      } else {
+      if (isFilteredRequest) {
+        const queryParams = { ...baseParams };
+        if (activeStatus !== "ALL") queryParams.status = activeStatus;
+
+        const { items, total } = await fetchAllOrdersForParams(queryParams);
+        setOrders(items);
         setPaginationInfo({
           page: targetPage,
           limit,
-          total: list.length,
-          totalPages: Math.max(1, Math.ceil(list.length / limit)),
+          total: items.length,
+          totalPages: Math.max(1, Math.ceil(items.length / limit)),
         });
+
+        if (shouldRefreshCounts) {
+          if (activeStatus === "ALL") {
+            setCounts(computeStatusCounts(items, total));
+          } else {
+            loadStatusCounts(baseParams);
+          }
+        }
+      } else {
+        const data = await getOrders({
+          ...baseParams,
+          page: targetPage,
+          limit,
+        });
+        const list = Array.isArray(data) ? data : data.orders || data.data || [];
+        const total = data?.pagination?.total ?? list.length;
+
+        if (total <= limit && list.length < total) {
+          const { items } = await fetchAllOrdersForParams(baseParams);
+          setOrders(items);
+          setPaginationInfo({
+            page: 1,
+            limit,
+            total: items.length,
+            totalPages: 1,
+          });
+          if (shouldRefreshCounts) {
+            setCounts(computeStatusCounts(items, total));
+          }
+        } else {
+          setOrders(list);
+          setPaginationInfo({
+            page: data?.pagination?.page || targetPage,
+            limit: data?.pagination?.limit || limit,
+            total,
+            totalPages:
+              total <= limit
+                ? 1
+                : data?.pagination?.totalPages || Math.max(1, Math.ceil(total / limit)),
+          });
+
+          if (shouldRefreshCounts) {
+            if (targetPage === 1 && list.length >= total) {
+              setCounts(computeStatusCounts(list, total));
+            } else {
+              loadStatusCounts(baseParams);
+            }
+          }
+        }
       }
 
       if (typeof window !== "undefined" && window.__hinchmart_orders_audit) {
@@ -190,15 +326,34 @@ export default function Orders() {
     loadOrders(page);
     const unsub = subscribeDataUpdate((detail) => {
       if (detail.entity === "orders") {
-        loadOrders(page);
+        loadOrders(page, { refreshCounts: true });
       }
     });
     return unsub;
   }, [page, statusFilter]);
 
+  const hasActiveFilters =
+    dateFrom || dateTo || statusFilter !== "ALL" || paymentFilter !== "ALL" || buyerFilter || sellerFilter;
+
+  useEffect(() => {
+    const currentlyHasSearch = search.trim().length > 0;
+    if (currentlyHasSearch === prevHasSearchRef.current) return;
+    prevHasSearchRef.current = currentlyHasSearch;
+
+    if (currentlyHasSearch && paginationInfo.total > orders.length) {
+      loadOrders(1);
+    } else if (!currentlyHasSearch && !hasActiveFilters && orders.length > limit) {
+      loadOrders(1);
+    }
+  }, [search]);
+
   const handleApplyFilters = () => {
-    setPage(1);
-    loadOrders(1);
+    countsDirtyRef.current = true;
+    if (page === 1) {
+      loadOrders(1, { refreshCounts: true });
+    } else {
+      setPage(1);
+    }
     toast.info("Filters applied");
   };
 
@@ -211,13 +366,22 @@ export default function Orders() {
     setBuyerFilter("");
     setSellerFilter("");
     setPage(1);
-    setTimeout(() => {
-      getOrders({ page: 1, limit }).then((data) => {
-        const list = Array.isArray(data) ? data : data.orders || data.data || [];
-        setOrders(list);
-        if (data?.pagination) setPaginationInfo(data.pagination);
+
+    countsDirtyRef.current = true;
+    if (page === 1 && statusFilter === "ALL") {
+      loadOrders(1, {
+        refreshCounts: true,
+        filterOverrides: {
+          search: "",
+          statusFilter: "ALL",
+          paymentFilter: "ALL",
+          buyerFilter: "",
+          sellerFilter: "",
+          dateFrom: "",
+          dateTo: "",
+        },
       });
-    }, 50);
+    }
     toast.info("Filters cleared");
   };
 
@@ -250,23 +414,27 @@ export default function Orders() {
         vehicleNumber: logisticsForm.vehicleNumber || "",
         driverName: logisticsForm.driverName || "",
         trackingNumber: logisticsForm.trackingNumber || "",
-        estimatedDelivery: logisticsForm.estimatedDelivery ? new Date(logisticsForm.estimatedDelivery).toISOString().slice(0, 19) : null,
+        estimatedDelivery: logisticsForm.estimatedDelivery
+          ? (logisticsForm.estimatedDelivery.length === 16
+              ? `${logisticsForm.estimatedDelivery}:00`
+              : logisticsForm.estimatedDelivery.slice(0, 19))
+          : null,
       };
 
       const updated = await updateOrderStatus(orderId, payload);
       toast.success(`Order status updated to ${logisticsForm.status} with carrier tracking details!`);
-      await loadOrders(page);
+      await loadOrders(page, { refreshCounts: true });
 
       setSelectedOrder((prev) => ({
         ...prev,
         ...updated,
-        orderStatus: logisticsForm.status,
-        status: logisticsForm.status,
-        carrierName: payload.carrierName,
-        vehicleNumber: payload.vehicleNumber,
-        driverName: payload.driverName,
-        trackingNumber: payload.trackingNumber,
-        estimatedDelivery: payload.estimatedDelivery,
+        orderStatus: updated?.orderStatus || logisticsForm.status,
+        status: updated?.orderStatus || logisticsForm.status,
+        carrierName: updated?.carrierName ?? payload.carrierName,
+        vehicleNumber: updated?.vehicleNumber ?? payload.vehicleNumber,
+        driverName: updated?.driverName ?? payload.driverName,
+        trackingNumber: updated?.trackingNumber ?? payload.trackingNumber,
+        estimatedDelivery: updated?.estimatedDelivery ?? payload.estimatedDelivery,
       }));
     } catch (err) {
       console.error(err);
@@ -302,7 +470,7 @@ export default function Orders() {
         description: `Order milestone transitioned to ${newStatus}`,
       });
       toast.success(`Order status updated to ${newStatus}`);
-      await loadOrders(page);
+      await loadOrders(page, { refreshCounts: true });
       if (selectedOrder && (selectedOrder.id === orderId || selectedOrder.orderNumber === orderId)) {
         setSelectedOrder((prev) => ({
           ...prev,
@@ -326,25 +494,47 @@ export default function Orders() {
 
     try {
       setCancelling(true);
-      await cancelOrder(orderId, {
+      const cancelled = await cancelOrder(orderId, {
         location: cancelForm.location,
         description: cancelForm.description,
       });
-      toast.success(`Order #${orderId} cancelled. Refund pipeline initiated!`);
+      const nextPaymentStatus = (cancelled?.paymentStatus || "REFUND_PENDING").toUpperCase();
+      toast.success(
+        nextPaymentStatus === "NOT_COLLECTED"
+          ? `Order #${orderId} cancelled. COD payment marked as NOT_COLLECTED.`
+          : `Order #${orderId} cancelled. Refund pipeline initiated!`
+      );
       setShowCancelModal(false);
       setSelectedOrder((prev) => ({
         ...prev,
-        status: "CANCELLED",
-        orderStatus: "CANCELLED",
-        paymentStatus: "REFUND_PENDING",
+        ...cancelled,
+        status: cancelled?.orderStatus || "CANCELLED",
+        orderStatus: cancelled?.orderStatus || "CANCELLED",
+        paymentStatus: nextPaymentStatus,
       }));
-      await loadOrders(page);
+      await loadOrders(page, { refreshCounts: true });
     } catch (err) {
       console.error(err);
       toast.error(err?.response?.data?.message || "Failed to cancel order.");
     } finally {
       setCancelling(false);
     }
+  };
+
+  const handleCodCollectionSuccess = async (result) => {
+    const targetId = result?.orderId ?? codOrder?.orderId ?? codOrder?.id;
+    setOrders((prev) =>
+      prev.map((o) => {
+        const oid = o.orderId ?? o.id ?? o.orderNumber;
+        return String(oid) === String(targetId) ? applyCodCollectionResult(o, result) : o;
+      })
+    );
+    setSelectedOrder((prev) => {
+      if (!prev) return prev;
+      const oid = prev.orderId ?? prev.id ?? prev.orderNumber;
+      return String(oid) === String(targetId) ? applyCodCollectionResult(prev, result) : prev;
+    });
+    await loadOrders(page, { refreshCounts: true });
   };
 
   // Tax Invoice Actions (Endpoint #6)
@@ -361,9 +551,6 @@ export default function Orders() {
       toast.error("Failed to download PDF invoice.");
     }
   };
-
-  const getOrderStatus = (o) => (o.orderStatus || o.status || "PLACED").toUpperCase();
-  const getPaymentStatus = (o) => (o.paymentStatus || o.payment || "PAID").toUpperCase();
 
   // Client-side search & filtering refinement
   const filteredOrders = useMemo(() => {
@@ -387,18 +574,19 @@ export default function Orders() {
     });
   }, [orders, search, statusFilter, paymentFilter, buyerFilter, sellerFilter]);
 
-  const counts = useMemo(() => {
-    return {
-      total: orders.length,
-      placed: orders.filter((o) => getOrderStatus(o) === "PLACED").length,
-      confirmed: orders.filter((o) => getOrderStatus(o) === "CONFIRMED").length,
-      loaded: orders.filter((o) => getOrderStatus(o) === "LOADED").length,
-      dispatched: orders.filter((o) => getOrderStatus(o) === "DISPATCHED").length,
-      inTransit: orders.filter((o) => getOrderStatus(o) === "IN_TRANSIT").length,
-      delivered: orders.filter((o) => getOrderStatus(o) === "DELIVERED").length,
-      cancelled: orders.filter((o) => getOrderStatus(o) === "CANCELLED").length,
-    };
-  }, [orders]);
+  const useClientPagination = Boolean(hasActiveFilters || search.trim());
+  const displayTotal = useClientPagination
+    ? filteredOrders.length
+    : paginationInfo.total || filteredOrders.length;
+  const displayTotalPages = useClientPagination
+    ? Math.max(1, Math.ceil(filteredOrders.length / limit))
+    : displayTotal <= limit
+      ? 1
+      : paginationInfo.totalPages || Math.max(1, Math.ceil(displayTotal / limit));
+  const effectivePage = Math.min(page, displayTotalPages);
+  const displayedOrders = useClientPagination
+    ? filteredOrders.slice((effectivePage - 1) * limit, effectivePage * limit)
+    : filteredOrders;
 
   const handleExportCSV = () => {
     const headers = ["Order No,Store Name,Customer,Amount,Payment,Order Status,Date"];
@@ -424,9 +612,6 @@ export default function Orders() {
     URL.revokeObjectURL(url);
     toast.success("Orders export downloaded!");
   };
-
-  const hasActiveFilters =
-    dateFrom || dateTo || statusFilter !== "ALL" || paymentFilter !== "ALL" || buyerFilter || sellerFilter;
 
   return (
     <div className="orders-page">
@@ -531,6 +716,8 @@ export default function Orders() {
               >
                 <option value="ALL">All Payment Statuses</option>
                 <option value="PAID">Paid</option>
+                <option value="PENDING">Pending (COD / Unpaid)</option>
+                <option value="NOT_COLLECTED">Not Collected (COD)</option>
                 <option value="REFUND_PENDING">Refund Pending</option>
                 <option value="REFUNDED">Refunded</option>
                 <option value="FAILED">Failed</option>
@@ -586,7 +773,7 @@ export default function Orders() {
             <button
               className="btn-secondary"
               style={{ padding: "6px 12px", fontSize: 12, height: "auto", display: "flex", alignItems: "center", gap: 4 }}
-              onClick={() => loadOrders(page)}
+              onClick={() => loadOrders(page, { refreshCounts: true })}
             >
               <RotateCcw size={13} /> Retry
             </button>
@@ -602,10 +789,19 @@ export default function Orders() {
             <input
               placeholder="Search by Order No., Buyer, Store Name..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
             />
             {search && (
-              <button className="search-clear" onClick={() => setSearch("")}>
+              <button
+                className="search-clear"
+                onClick={() => {
+                  setSearch("");
+                  setPage(1);
+                }}
+              >
                 ×
               </button>
             )}
@@ -634,7 +830,7 @@ export default function Orders() {
                 </tr>
               </thead>
               <tbody>
-                {filteredOrders.length === 0 ? (
+                {displayedOrders.length === 0 ? (
                   <tr>
                     <td colSpan="9" className="empty-table">
                       <div className="empty-table-content">
@@ -645,7 +841,7 @@ export default function Orders() {
                           <button
                             className="primary-button"
                             style={{ padding: "8px 16px", fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6 }}
-                            onClick={() => loadOrders(page)}
+                            onClick={() => loadOrders(page, { refreshCounts: true })}
                           >
                             <RotateCcw size={14} /> Refresh Orders
                           </button>
@@ -654,7 +850,7 @@ export default function Orders() {
                     </td>
                   </tr>
                 ) : (
-                  filteredOrders.map((order) => {
+                  displayedOrders.map((order) => {
                     const id = order.id || order.orderId || order.orderNumber;
                     const orderNo = order.orderNumber || `ORD-${id}`;
                     const customerName = order.customerName || order.buyerName || "—";
@@ -737,16 +933,24 @@ export default function Orders() {
                         </td>
 
                         <td>
-                          <span
-                            className={`status-badge-glow ${
-                              payment === "PAID" ? "status-delivered" :
-                              payment === "REFUND_PENDING" ? "status-pending" :
-                              payment === "REFUNDED" ? "status-inactive" : "status-blocked"
-                            }`}
-                          >
-                            <span className="status-dot"></span>
-                            {payment}
-                          </span>
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
+                            <span
+                              className={`status-badge-glow ${
+                                payment === "PAID" ? "status-delivered" :
+                                payment === "PENDING" || payment === "REFUND_PENDING" ? "status-pending" :
+                                payment === "NOT_COLLECTED" ? "status-inactive" :
+                                payment === "REFUNDED" ? "status-inactive" : "status-blocked"
+                              }`}
+                            >
+                              <span className="status-dot"></span>
+                              {payment}
+                            </span>
+                            {String(order.paymentMethod || "").toUpperCase() === "COD" && (
+                              <span style={{ fontSize: 10, fontWeight: 700, color: isCodCollectionFlagged(order) ? "#c2410c" : "#64748b" }}>
+                                {isCodCollectionFlagged(order) ? "COD • Needs Review" : "COD"}
+                              </span>
+                            )}
+                          </div>
                         </td>
 
                         <td>
@@ -762,6 +966,16 @@ export default function Orders() {
 
                         <td>
                           <div className="action-buttons" style={{ justifyContent: "flex-end", gap: 6 }}>
+                            {canRecordCodCollection(order) && !isCodCollectionFlagged(order) && (
+                              <button
+                                className="btn-table-action"
+                                title="Record cash collected"
+                                style={{ background: "#ecfdf5", color: "#047857", border: "1px solid #a7f3d0" }}
+                                onClick={() => setCodOrder(order)}
+                              >
+                                <Wallet size={13} /> RECORD CASH
+                              </button>
+                            )}
                             <button
                               className="btn-table-action view"
                               title="Assign Logistics & Update Status"
@@ -789,16 +1003,16 @@ export default function Orders() {
         )}
 
         {/* Server Pagination Toolbar */}
-        {!loading && filteredOrders.length > 0 && (
+        {!loading && displayedOrders.length > 0 && (
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 20px", borderTop: "1px solid #f1f5f9", background: "#fafafa" }}>
             <span style={{ fontSize: 12.5, color: "#64748b" }}>
-              Showing Page <strong>{paginationInfo.page || page}</strong> of <strong>{paginationInfo.totalPages || 1}</strong> &nbsp;({paginationInfo.total || filteredOrders.length} Total Orders)
+              Showing Page <strong>{effectivePage}</strong> of <strong>{displayTotalPages}</strong> &nbsp;({displayTotal} Total Orders)
             </span>
 
             <div style={{ display: "flex", gap: 8 }}>
               <button
                 className="btn-secondary"
-                disabled={page <= 1}
+                disabled={effectivePage <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 style={{ padding: "6px 12px", fontSize: 12 }}
               >
@@ -806,8 +1020,8 @@ export default function Orders() {
               </button>
               <button
                 className="btn-secondary"
-                disabled={page >= (paginationInfo.totalPages || 1)}
-                onClick={() => setPage((p) => p + 1)}
+                disabled={effectivePage >= displayTotalPages}
+                onClick={() => setPage((p) => Math.min(displayTotalPages, p + 1))}
                 style={{ padding: "6px 12px", fontSize: 12 }}
               >
                 Next <ChevronRight size={14} />
@@ -873,6 +1087,7 @@ export default function Orders() {
                     ₹{Number(selectedOrder.totalAmount ?? selectedOrder.amount ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                   </strong>
                 </div>
+                <CodCollectionStatusBanner order={selectedOrder} onRecordClick={(o) => setCodOrder(o)} compact />
               </div>
 
               {/* 2-Column: Buyer Details & Delivery Location */}
@@ -1035,6 +1250,42 @@ export default function Orders() {
                 </form>
               </div>
 
+              {/* Tracking Checkpoints returned on Order */}
+              {Array.isArray(selectedOrder.checkpoints) && selectedOrder.checkpoints.length > 0 && (
+                <div className="form-section-card">
+                  <div className="section-card-title">
+                    <GitCommit size={13} /> Tracking Checkpoints ({selectedOrder.checkpoints.length})
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    {selectedOrder.checkpoints.map((cp, idx) => (
+                      <div
+                        key={cp.checkpointId || idx}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: 10,
+                          padding: "8px 12px",
+                          borderRadius: 8,
+                          background: "#f8fafc",
+                          border: "1px solid #e2e8f0",
+                          fontSize: 12,
+                        }}
+                      >
+                        <div>
+                          <strong>{cp.status || cp.title}</strong>
+                          {cp.location ? ` • ${cp.location}` : ""}
+                          {cp.description ? ` — ${cp.description}` : ""}
+                        </div>
+                        <span style={{ color: "#64748b", whiteSpace: "nowrap", fontSize: 11 }}>
+                          {cp.timestamp ? new Date(cp.timestamp).toLocaleString("en-IN") : ""}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Statutory Tax Invoice & Cancellation Actions */}
               <div className="form-section-card">
                 <div className="section-card-title">
@@ -1177,6 +1428,12 @@ export default function Orders() {
           </div>
         </div>
       )}
+      <CodCollectionModal
+        order={codOrder}
+        isOpen={Boolean(codOrder)}
+        onClose={() => setCodOrder(null)}
+        onSuccess={handleCodCollectionSuccess}
+      />
     </div>
   );
 }

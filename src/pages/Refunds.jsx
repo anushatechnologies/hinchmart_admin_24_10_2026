@@ -121,7 +121,7 @@ export default function Refunds() {
       {/* Page Header */}
       <div className="page-header">
         <div>
-          <h1>Payment Refunds & Gateway Reconciliation</h1>
+          <h1>Pending Refunds</h1>
           <p>
             Monitor pending and failed gateway refunds. Gateway refunds no longer fall back to wallet credit—admins review and retry transactions directly.
           </p>

@@ -471,6 +471,20 @@ export const disburseSellerPayout = (id) => {
   return updated;
 };
 
+export const getPaymentStatusBadgeClass = (status) => {
+  const normalized = String(status || "").trim().toUpperCase();
+  if (normalized === "CAPTURED" || normalized === "SUCCESS" || normalized === "PAID") {
+    return "status-delivered";
+  }
+  if (normalized === "FAILED") {
+    return "status-blocked";
+  }
+  if (normalized === "REFUNDED" || normalized === "EXPIRED") {
+    return "status-inactive";
+  }
+  return "status-pending";
+};
+
 export default {
   getPayments,
   getPaymentById,
@@ -478,6 +492,7 @@ export default {
   getCustomerPayments,
   getPaymentGatewayStatus,
   getOrderPaymentStatus,
+  getPaymentStatusBadgeClass,
   computeSellerPayout,
   getSellerPayoutLedgers,
   reverseSellerPayout,

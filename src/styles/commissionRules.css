@@ -231,3 +231,51 @@ input:checked + .rule-slider {
 input:checked + .rule-slider:before {
   transform: translateX(16px);
 }
+
+/* Search & Filter Toolbar */
+.commission-toolbar {
+  border-bottom: none;
+}
+
+.commission-filter-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.commission-filter-box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.commission-filter-box svg {
+  position: absolute;
+  left: 12px;
+  color: #94a3b8;
+  pointer-events: none;
+}
+
+.commission-filter-select {
+  padding: 9.5px 14px 9.5px 36px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 13.5px;
+  color: #0f172a;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.commission-filter-select:focus {
+  outline: none;
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.15);
+}
+
+html[data-theme="dark"] .commission-filter-select {
+  background: #171823;
+  border-color: #313347;
+  color: #f8fafc;
+}

@@ -307,7 +307,7 @@ export default function Hubs() {
       {/* Header */}
       <div className="hubs-heading">
         <div>
-          <h1>Fulfillment Hubs & Dark Stores</h1>
+          <h1>Fulfillment Hubs</h1>
           <p>Manage dark stores, fulfillment centers, dispatch hubs, and rider assignments</p>
         </div>
         <div className="hubs-heading-actions">

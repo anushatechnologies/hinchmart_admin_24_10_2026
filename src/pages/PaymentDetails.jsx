@@ -19,6 +19,7 @@ import {
   History,
   Check,
   Percent,
+  Search,
 } from "lucide-react";
 import {
   getPaymentById,
@@ -26,6 +27,7 @@ import {
   getCustomerPayments,
   refundOrderPayment,
   computeSellerPayout,
+  getPaymentStatusBadgeClass,
 } from "../api/paymentApi";
 import { useToast } from "../components/ToastContext";
 import "../styles/pages.css";
@@ -46,6 +48,8 @@ export default function PaymentDetails() {
   // Customer History Modal State
   const [customerModalData, setCustomerModalData] = useState(null);
   const [customerLoading, setCustomerLoading] = useState(false);
+  const [historySearch, setHistorySearch] = useState("");
+  const [historyStatusFilter, setHistoryStatusFilter] = useState("ALL");
 
   // Refund Action State
   const [refunding, setRefunding] = useState(false);
@@ -100,6 +104,8 @@ export default function PaymentDetails() {
     }
     try {
       setCustomerLoading(true);
+      setHistorySearch("");
+      setHistoryStatusFilter("ALL");
       setCustomerModalData({ customerId: custId, records: [] });
       const records = await getCustomerPayments(custId);
       setCustomerModalData({ customerId: custId, records });
@@ -170,6 +176,22 @@ export default function PaymentDetails() {
   // Compute Seller Payout Split Breakdown
   const payoutSplit = computeSellerPayout(payment.amount || 0);
 
+  const historyRecords = customerModalData?.records || [];
+  const filteredHistoryRecords = historyRecords.filter((rec) => {
+    const recStatus = String(rec.status || rec.paymentStatus || "").toUpperCase();
+    const matchesStatus = historyStatusFilter === "ALL" || recStatus === historyStatusFilter;
+    if (!matchesStatus) return false;
+    if (!historySearch.trim()) return true;
+    const q = historySearch.trim().toLowerCase();
+    return (
+      String(rec.paymentId || rec.id || "").toLowerCase().includes(q) ||
+      String(rec.orderNumber || "").toLowerCase().includes(q) ||
+      String(rec.purpose || "CHECKOUT").toLowerCase().includes(q) ||
+      String(rec.paymentMethod || rec.method || "").toLowerCase().includes(q) ||
+      recStatus.toLowerCase().includes(q)
+    );
+  });
+
   return (
     <div className="payment-details-container">
       {/* Top Header & Back Button */}
@@ -211,17 +233,7 @@ export default function PaymentDetails() {
           )}
 
           <div className="review-header-badge">
-            <span
-              className={`status-badge-glow ${
-                isCaptured
-                  ? "status-delivered"
-                  : status === "FAILED"
-                  ? "status-blocked"
-                  : isRefunded
-                  ? "status-inactive"
-                  : "status-pending"
-              }`}
-            >
+            <span className={`status-badge-glow ${getPaymentStatusBadgeClass(status)}`}>
               <span className="status-dot"></span>
               {status}
             </span>
@@ -487,51 +499,108 @@ export default function PaymentDetails() {
                   <p>Retrieving customer audit records...</p>
                 </div>
               ) : (
-                <div className="table-container" style={{ maxHeight: 380, overflowY: "auto" }}>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Payment ID</th>
-                        <th>Order Number</th>
-                        <th>Purpose</th>
-                        <th>Amount</th>
-                        <th>Method</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {customerModalData.records?.map((rec) => (
-                        <tr key={rec.paymentId || rec.id}>
-                          <td><strong className="font-mono">#{rec.paymentId || rec.id}</strong></td>
-                          <td>
-                            {rec.orderNumber ? (
-                              <span className="font-mono" style={{ color: "#2563eb", fontWeight: 700 }}>
-                                {rec.orderNumber}
-                              </span>
-                            ) : "—"}
-                          </td>
-                          <td>
-                            <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 6px", borderRadius: 4, background: "#f1f5f9" }}>
-                              {rec.purpose || "CHECKOUT"}
-                            </span>
-                          </td>
-                          <td>
-                            <strong className="font-mono">
-                              ₹{Number(rec.amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                            </strong>
-                          </td>
-                          <td>{rec.paymentMethod || rec.method || "UPI"}</td>
-                          <td>
-                            <span className="status-badge-glow status-delivered">
-                              <span className="status-dot"></span>
-                              {rec.status || rec.paymentStatus}
-                            </span>
-                          </td>
+                <>
+                  <div className="table-toolbar" style={{ padding: "12px 16px", borderRadius: 10, border: "1px solid #e2e8f0", marginBottom: 12 }}>
+                    <div className="search-input" style={{ maxWidth: 380 }}>
+                      <Search size={17} />
+                      <input
+                        type="text"
+                        placeholder="Search by Payment ID, Order No, Purpose, Method, Status..."
+                        value={historySearch}
+                        onChange={(e) => setHistorySearch(e.target.value)}
+                      />
+                      {historySearch && (
+                        <button
+                          type="button"
+                          className="search-clear"
+                          onClick={() => setHistorySearch("")}
+                          aria-label="Clear search"
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                      <select
+                        value={historyStatusFilter}
+                        onChange={(e) => setHistoryStatusFilter(e.target.value)}
+                        style={{
+                          padding: "8px 12px",
+                          borderRadius: 8,
+                          border: "1px solid #cbd5e1",
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                        }}
+                      >
+                        <option value="ALL">All Statuses</option>
+                        <option value="CAPTURED">Captured / Success</option>
+                        <option value="PENDING">Pending</option>
+                        <option value="FAILED">Failed</option>
+                        <option value="REFUNDED">Refunded</option>
+                        <option value="EXPIRED">Expired</option>
+                      </select>
+                      <span style={{ fontSize: 12, color: "#64748b" }}>
+                        Showing <strong>{filteredHistoryRecords.length}</strong> of <strong>{historyRecords.length}</strong> records
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="table-container" style={{ maxHeight: 380, overflowY: "auto" }}>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Payment ID</th>
+                          <th>Order Number</th>
+                          <th>Purpose</th>
+                          <th>Amount</th>
+                          <th>Method</th>
+                          <th>Status</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody>
+                        {filteredHistoryRecords.length === 0 ? (
+                          <tr>
+                            <td colSpan="6" style={{ textAlign: "center", padding: 28, color: "#64748b" }}>
+                              {historySearch.trim()
+                                ? `No audit records matching "${historySearch.trim()}".`
+                                : "No audit records found for this customer."}
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredHistoryRecords.map((rec) => (
+                            <tr key={rec.paymentId || rec.id}>
+                              <td><strong className="font-mono">#{rec.paymentId || rec.id}</strong></td>
+                              <td>
+                                {rec.orderNumber ? (
+                                  <span className="font-mono" style={{ color: "#2563eb", fontWeight: 700 }}>
+                                    {rec.orderNumber}
+                                  </span>
+                                ) : "—"}
+                              </td>
+                              <td>
+                                <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 6px", borderRadius: 4, background: "#f1f5f9" }}>
+                                  {rec.purpose || "CHECKOUT"}
+                                </span>
+                              </td>
+                              <td>
+                                <strong className="font-mono">
+                                  ₹{Number(rec.amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                                </strong>
+                              </td>
+                              <td>{rec.paymentMethod || rec.method || "UPI"}</td>
+                              <td>
+                                <span className={`status-badge-glow ${getPaymentStatusBadgeClass(rec.status || rec.paymentStatus)}`}>
+                                  <span className="status-dot"></span>
+                                  {rec.status || rec.paymentStatus}
+                                </span>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </div>
 

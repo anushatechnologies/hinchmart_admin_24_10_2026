@@ -58,6 +58,7 @@ const filterStoredPincodes = (params = {}) => {
       (p) =>
         p.pincode?.includes(search) ||
         p.city?.toLowerCase().includes(search) ||
+        p.district?.toLowerCase().includes(search) ||
         p.state?.toLowerCase().includes(search)
     );
   }

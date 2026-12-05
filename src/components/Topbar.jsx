@@ -40,23 +40,44 @@ const breadcrumbMap = {
   "/admin/dashboard": "Dashboard",
   "/admin/buyers": "Buyers Management",
   "/admin/sellers": "Sellers Management",
+  "/admin/stores": "Marketplace Stores",
   "/admin/seller-approvals": "Seller Approvals",
   "/admin/seller-documents": "Seller Documents & KYC Vault",
   "/admin/seller-tickets": "Seller Support Tickets",
   "/admin/customer-tickets": "Customer Support Tickets",
-  "/admin/support-tickets": "Support Tickets",
-  "/admin/tickets": "Support Tickets",
+  "/admin/support-tickets": "Customer Support Tickets",
+  "/admin/tickets": "Customer Support Tickets",
   "/admin/categories": "Category Management",
   "/admin/subcategories": "Subcategories Management",
   "/admin/brands": "Brands Management",
   "/admin/banners": "Banner Merchandising",
+  "/admin/hot-deals": "Hot Deals",
+  "/admin/coupons": "Platform Coupons",
   "/admin/products": "Products Management",
+  "/admin/vendor-stock": "Vendor Consignment Stock",
+  "/admin/consignment": "Vendor Consignment Stock",
   "/admin/product-approvals": "Product Approvals",
   "/admin/rfqs": "RFQs (Quotation Requests)",
   "/admin/orders": "Orders & Fulfillment",
   "/admin/invoices": "Invoices",
   "/admin/payments": "Payments",
+  "/admin/commission-rules": "Holding & Commission",
+  "/admin/holding-fees": "Holding & Commission",
+  "/admin/refunds": "Pending Refunds",
   "/admin/shipments": "Shipments & Tracking",
+  "/admin/hubs": "Fulfillment Hubs",
+  "/admin/logistics/hubs": "Fulfillment Hubs",
+  "/admin/riders": "Riders & Fleet",
+  "/admin/riders/applications": "Riders & Fleet",
+  "/admin/riders/reactivations": "Riders & Fleet",
+  "/admin/riders/fleet": "Riders & Fleet",
+  "/admin/fleet": "Riders & Fleet",
+  "/admin/rider-applications": "Riders & Fleet",
+  "/admin/rider-reactivations": "Riders & Fleet",
+  "/admin/pincodes": "Pincode Serviceability",
+  "/admin/delivery-pricing": "Delivery Pricing",
+  "/admin/delivery-fee": "Delivery Fee Settings",
+  "/admin/settings/delivery-fee": "Delivery Fee Settings",
   "/admin/reports": "Analytics & Reports",
   "/admin/settings": "System Settings",
 };
@@ -136,7 +157,25 @@ export default function Topbar({
         ]
       : [];
 
+    const storePage = "stores store marketplace storefronts".includes(q)
+      ? [{ type: "PAGE", title: "Marketplace Stores", subtitle: "Multi-vendor Storefronts & Governance (/admin/stores)", link: "/admin/stores" }]
+      : [];
+    const quickPages = [
+      { keywords: "vendor consignment stock hinchstore inventory allocation", title: "Vendor Consignment Stock", subtitle: "Vendor Stock Allocation (/admin/vendor-stock)", link: "/admin/vendor-stock" },
+      { keywords: "hot deals promotions carousel featured", title: "Hot Deals", subtitle: "Promotions & Merchandising (/admin/hot-deals)", link: "/admin/hot-deals" },
+      { keywords: "coupons platform coupon discount voucher promo", title: "Platform Coupons", subtitle: "Promotional Vouchers & Redemptions (/admin/coupons)", link: "/admin/coupons" },
+      { keywords: "holding commission rules fee rate category", title: "Holding & Commission", subtitle: "Marketplace Fee Rules (/admin/commission-rules)", link: "/admin/commission-rules" },
+      { keywords: "pending refunds refund reconciliation gateway", title: "Pending Refunds", subtitle: "Gateway Refund Queue (/admin/refunds)", link: "/admin/refunds" },
+      { keywords: "riders fleet kyc dispatch drivers", title: "Riders & Fleet", subtitle: "Rider Onboarding & Fleet (/admin/riders)", link: "/admin/riders" },
+      { keywords: "pincode pincodes serviceability cod delivery area", title: "Pincode Serviceability", subtitle: "Delivery Coverage & COD (/admin/pincodes)", link: "/admin/pincodes" },
+      { keywords: "delivery pricing fee flat threshold", title: "Delivery Fee Settings", subtitle: "Flat-Fee & Free Delivery Rules (/admin/settings/delivery-fee)", link: "/admin/settings/delivery-fee" },
+    ]
+      .filter((page) => page.keywords.includes(q) || page.title.toLowerCase().includes(q))
+      .map(({ title, subtitle, link }) => ({ type: "PAGE", title, subtitle, link }));
+
     return [
+      ...storePage,
+      ...quickPages,
       ...ticketPage,
       ...bannerPage,
       ...banners.map((b) => ({ type: "BANNER", title: b.title, subtitle: `${b.position || "HOME_VIDEO"} • ${b.badge || "Live Campaign"}`, link: "/admin/banners" })),

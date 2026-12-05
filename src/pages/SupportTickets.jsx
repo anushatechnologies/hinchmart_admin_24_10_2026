@@ -11,7 +11,6 @@ import {
   ExternalLink,
   MessageSquare,
   User,
-  Building2,
   ShoppingCart,
   Sparkles,
   Paperclip,
@@ -124,11 +123,10 @@ export default function SupportTickets() {
       else setRefreshing(true);
 
       const params = {
-        status: statusFilter,
-        priority: priorityFilter,
-        search: searchQuery.trim() || undefined,
-        page,
-        size: 50,
+        status: "ALL",
+        priority: "ALL",
+        page: 0,
+        size: 1000,
       };
 
       const res = await getTickets(params);
@@ -155,7 +153,7 @@ export default function SupportTickets() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [statusFilter, priorityFilter, searchQuery, page, routeTicketId, toast]);
+  }, [routeTicketId, toast]);
 
   // Load selected ticket details
   const loadActiveTicketDetail = useCallback(async (ticketId, silent = false) => {
@@ -487,33 +485,16 @@ export default function SupportTickets() {
 
   return (
     <div className="page-content tickets-container">
-      {/* 1. Support Desk Switcher (Seller vs Customer) */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px", marginBottom: "4px" }}>
-        <div className="support-desk-switcher">
-          <Link
-            to="/admin/seller-tickets"
-            className="desk-switch-tab seller"
-            title="Switch to Seller Support Desk"
-          >
-            <div className="desk-switch-icon-box seller">
-              <Building2 size={16} />
-            </div>
-            <div className="desk-switch-text">
-              <span className="desk-switch-title">Seller Support Desk</span>
-              <span className="desk-switch-sub">Merchants & Payouts</span>
-            </div>
-          </Link>
-
-          <div className="desk-switch-tab customer active" title="Currently viewing Customer Support Desk">
-            <div className="desk-switch-icon-box customer">
-              <User size={16} />
-            </div>
-            <div className="desk-switch-text">
-              <span className="desk-switch-title">Customer Support Desk</span>
-              <span className="desk-switch-sub">Buyer Orders & Quality</span>
-            </div>
-            <span className="desk-switch-badge customer">{tickets.length}</span>
-          </div>
+      {/* 1. Top Header Title */}
+      <div className="tickets-header-wrap">
+        <div className="tickets-title-group">
+          <h1>
+            <LifeBuoy size={28} style={{ color: "#2563eb" }} />
+            Customer Support Tickets
+          </h1>
+          <p>
+            Review buyer tickets, inspect customer orders, and reply as official HinchMart Support Desk.
+          </p>
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
@@ -552,19 +533,6 @@ export default function SupportTickets() {
           >
             <RefreshCw size={17} className={refreshing ? "spin-icon" : ""} />
           </button>
-        </div>
-      </div>
-
-      {/* 2. Top Header Title */}
-      <div className="tickets-header-wrap" style={{ marginTop: "4px" }}>
-        <div className="tickets-title-group">
-          <h1>
-            <LifeBuoy size={28} style={{ color: "#2563eb" }} />
-            Customer Support Tickets
-          </h1>
-          <p>
-            Review buyer tickets, inspect customer orders, and reply as official HinchMart Support Desk.
-          </p>
         </div>
       </div>
 

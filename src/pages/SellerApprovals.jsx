@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { getPendingSellers, approveSeller, rejectSeller, lookupSellerDirectly } from "../api/sellerApi";
 import { getSellerDocuments, verifyDocument, normalizeSellerDocuments, uploadAndAttachSellerDocument } from "../api/sellerDocumentApi";
+import RevealSellerDetailsModal from "../components/RevealSellerDetailsModal";
 import { subscribeDataUpdate } from "../api/dataStore";
 import { useToast } from "../components/ToastContext";
 import "../styles/pages.css";
@@ -49,6 +50,7 @@ export default function SellerApprovals() {
   const [selectedIds, setSelectedIds] = useState([]);
   const [actionInProgress, setActionInProgress] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [revealTargetSeller, setRevealTargetSeller] = useState(null);
 
   const loadPendingSellers = async () => {
     try {
@@ -124,6 +126,7 @@ export default function SellerApprovals() {
         });
     } else {
       setSellerDocs([]);
+      setRevealTargetSeller(null);
     }
   }, [selectedSeller]);
 
@@ -665,8 +668,23 @@ export default function SellerApprovals() {
 
               {/* Enterprise & Tax Details */}
               <div className="form-section-card">
-                <div className="section-card-title">
-                  <Building2 size={13} /> Enterprise & Statutory Details
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
+                  <div className="section-card-title" style={{ margin: 0 }}>
+                    <Building2 size={13} /> Enterprise & Statutory Details
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-luxury-cancel"
+                    style={{ fontSize: 11, padding: "5px 10px", display: "inline-flex", alignItems: "center", gap: 5, color: "#b45309", borderColor: "#fde68a", background: "#fffbeb" }}
+                    onClick={() =>
+                      setRevealTargetSeller({
+                        sellerId: selectedSeller.sellerId || selectedSeller.id || selectedSeller._id,
+                        sellerName: selectedSeller.businessName || selectedSeller.companyName || selectedSeller.name || "Merchant",
+                      })
+                    }
+                  >
+                    <Eye size={12} /> Show full details
+                  </button>
                 </div>
                 <div className="luxury-form-grid">
                   <div className="input-field-wrap">
@@ -723,8 +741,23 @@ export default function SellerApprovals() {
 
               {/* Bank & Settlement Details */}
               <div className="form-section-card">
-                <div className="section-card-title">
-                  <Landmark size={13} /> Bank & Payout Settlement
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
+                  <div className="section-card-title" style={{ margin: 0 }}>
+                    <Landmark size={13} /> Bank & Payout Settlement
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-luxury-submit"
+                    style={{ fontSize: 11, padding: "5px 11px", display: "inline-flex", alignItems: "center", gap: 5 }}
+                    onClick={() =>
+                      setRevealTargetSeller({
+                        sellerId: selectedSeller.sellerId || selectedSeller.id || selectedSeller._id,
+                        sellerName: selectedSeller.businessName || selectedSeller.companyName || selectedSeller.name || "Merchant",
+                      })
+                    }
+                  >
+                    <Eye size={12} /> Show full details
+                  </button>
                 </div>
                 <div className="luxury-form-grid">
                   <div className="input-field-wrap">
@@ -961,6 +994,13 @@ export default function SellerApprovals() {
           </div>
         </div>
       )}
+
+      <RevealSellerDetailsModal
+        isOpen={Boolean(revealTargetSeller)}
+        sellerId={revealTargetSeller?.sellerId}
+        sellerName={revealTargetSeller?.sellerName}
+        onClose={() => setRevealTargetSeller(null)}
+      />
     </div>
   );
 }

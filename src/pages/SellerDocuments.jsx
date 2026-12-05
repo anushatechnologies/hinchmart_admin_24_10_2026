@@ -44,6 +44,7 @@ import {
 } from "../api/sellerDocumentApi";
 import { subscribeDataUpdate } from "../api/dataStore";
 import { useToast } from "../components/ToastContext";
+import RevealSellerDetailsModal from "../components/RevealSellerDetailsModal";
 import "../styles/pages.css";
 import "../styles/products.css";
 import "../styles/categories.css";
@@ -98,6 +99,8 @@ export default function SellerDocuments() {
 
   const [syncing, setSyncing] = useState(false);
   const [directSellerIdInput, setDirectSellerIdInput] = useState("");
+  const [revealTargetSeller, setRevealTargetSeller] = useState(null);
+  const [wizardError, setWizardError] = useState("");
 
   // Load Data
   const loadData = async (showSpinner = false) => {
@@ -174,6 +177,10 @@ export default function SellerDocuments() {
       console.warn("Live vault fetch notice:", err?.message);
     }
   };
+
+  useEffect(() => {
+    if (!selectedVault) setRevealTargetSeller(null);
+  }, [selectedVault]);
 
   useEffect(() => {
     loadData(true);
@@ -272,65 +279,72 @@ export default function SellerDocuments() {
   // Wizard Step Submission (Phase 1 to 5)
   const handleNextWizardStep = async (e) => {
     e.preventDefault();
-    if (wizardStep === 1) {
-      if (!wizardForm.name || !wizardForm.email || !wizardForm.panNumber) {
-        toast.warning("Please fill in all mandatory personal details.");
-        return;
+    setWizardError("");
+    try {
+      if (wizardStep === 1) {
+        if (!wizardForm.name || !wizardForm.email || !wizardForm.panNumber) {
+          toast.warning("Please fill in all mandatory personal details.");
+          return;
+        }
+        const s1 = await step1Personal({
+          sellerId: wizardForm.sellerId || `sel_${Date.now()}`,
+          name: wizardForm.name,
+          email: wizardForm.email,
+          phone: wizardForm.phone,
+          panNumber: wizardForm.panNumber,
+          aadhaarNumber: wizardForm.aadhaarNumber,
+        });
+        setWizardForm((prev) => ({ ...prev, sellerId: s1.sellerId }));
+        toast.success("Phase 1: Personal & KYC saved (onboardingStatus = STEP_1)");
+        setWizardStep(2);
+      } else if (wizardStep === 2) {
+        if (!wizardForm.companyName || !wizardForm.gstin) {
+          toast.warning("Please provide Company Name and GSTIN.");
+          return;
+        }
+        await step2Business(wizardForm.sellerId, {
+          companyName: wizardForm.companyName,
+          businessType: wizardForm.businessType,
+          gstin: wizardForm.gstin,
+          businessAddress: wizardForm.businessAddress,
+          state: wizardForm.state,
+          city: wizardForm.city,
+          pincode: wizardForm.pincode,
+        });
+        toast.success("Phase 2: Business & Tax Details saved (onboardingStatus = STEP_2)");
+        setWizardStep(3);
+      } else if (wizardStep === 3) {
+        if (!wizardForm.accountNumber || !wizardForm.ifscCode) {
+          toast.warning("Please provide Bank Account Number and IFSC code.");
+          return;
+        }
+        await step3Bank(wizardForm.sellerId, {
+          bankName: wizardForm.bankName,
+          accountHolderName: wizardForm.accountHolderName || wizardForm.companyName || wizardForm.name,
+          accountNumber: wizardForm.accountNumber,
+          ifscCode: wizardForm.ifscCode,
+          accountType: wizardForm.accountType,
+        });
+        toast.success("Phase 3: Bank & Settlement saved (onboardingStatus = STEP_3)");
+        setWizardStep(4);
+      } else if (wizardStep === 4) {
+        // Upload all 3 mandatory documents
+        await uploadDocument(wizardForm.sellerId, "PAN", wizardForm.panFileUrl, wizardForm.panNumber);
+        await uploadDocument(wizardForm.sellerId, "AADHAAR", wizardForm.aadhaarFileUrl, wizardForm.aadhaarNumber);
+        await uploadDocument(wizardForm.sellerId, "GST", wizardForm.gstFileUrl, wizardForm.gstin);
+        toast.success("Phase 4: Mandatory Documents (PAN, Aadhaar, GST) uploaded.");
+        setWizardStep(5);
+      } else if (wizardStep === 5) {
+        await finalSubmit(wizardForm.sellerId);
+        toast.success("Phase 5: Final Submission Completed! Onboarding status is now PENDING_REVIEW.");
+        setShowOnboardModal(false);
+        setWizardStep(1);
+        await loadData(false);
       }
-      const s1 = await step1Personal({
-        sellerId: wizardForm.sellerId || `sel_${Date.now()}`,
-        name: wizardForm.name,
-        email: wizardForm.email,
-        phone: wizardForm.phone,
-        panNumber: wizardForm.panNumber,
-        aadhaarNumber: wizardForm.aadhaarNumber,
-      });
-      setWizardForm((prev) => ({ ...prev, sellerId: s1.sellerId }));
-      toast.success("Phase 1: Personal & KYC saved (onboardingStatus = STEP_1)");
-      setWizardStep(2);
-    } else if (wizardStep === 2) {
-      if (!wizardForm.companyName || !wizardForm.gstin) {
-        toast.warning("Please provide Company Name and GSTIN.");
-        return;
-      }
-      await step2Business(wizardForm.sellerId, {
-        companyName: wizardForm.companyName,
-        businessType: wizardForm.businessType,
-        gstin: wizardForm.gstin,
-        businessAddress: wizardForm.businessAddress,
-        state: wizardForm.state,
-        city: wizardForm.city,
-        pincode: wizardForm.pincode,
-      });
-      toast.success("Phase 2: Business & Tax Details saved (onboardingStatus = STEP_2)");
-      setWizardStep(3);
-    } else if (wizardStep === 3) {
-      if (!wizardForm.accountNumber || !wizardForm.ifscCode) {
-        toast.warning("Please provide Bank Account Number and IFSC code.");
-        return;
-      }
-      await step3Bank(wizardForm.sellerId, {
-        bankName: wizardForm.bankName,
-        accountHolderName: wizardForm.accountHolderName || wizardForm.companyName || wizardForm.name,
-        accountNumber: wizardForm.accountNumber,
-        ifscCode: wizardForm.ifscCode,
-        accountType: wizardForm.accountType,
-      });
-      toast.success("Phase 3: Bank & Settlement saved (onboardingStatus = STEP_3)");
-      setWizardStep(4);
-    } else if (wizardStep === 4) {
-      // Upload all 3 mandatory documents
-      await uploadDocument(wizardForm.sellerId, "PAN", wizardForm.panFileUrl, wizardForm.panNumber);
-      await uploadDocument(wizardForm.sellerId, "AADHAAR", wizardForm.aadhaarFileUrl, wizardForm.aadhaarNumber);
-      await uploadDocument(wizardForm.sellerId, "GST", wizardForm.gstFileUrl, wizardForm.gstin);
-      toast.success("Phase 4: Mandatory Documents (PAN, Aadhaar, GST) uploaded.");
-      setWizardStep(5);
-    } else if (wizardStep === 5) {
-      await finalSubmit(wizardForm.sellerId);
-      toast.success("Phase 5: Final Submission Completed! Onboarding status is now PENDING_REVIEW.");
-      setShowOnboardModal(false);
-      setWizardStep(1);
-      await loadData(false);
+    } catch (err) {
+      const msg = err?.response?.data?.message || err?.message || "Failed to save onboarding step.";
+      setWizardError(msg);
+      toast.error(msg);
     }
   };
 
@@ -436,7 +450,7 @@ export default function SellerDocuments() {
             <Download size={16} />
             <span>Export Audit CSV</span>
           </button>
-          <button className="primary-button" onClick={() => { setWizardStep(1); setShowOnboardModal(true); }}>
+          <button className="primary-button" onClick={() => { setWizardStep(1); setWizardError(""); setShowOnboardModal(true); }}>
             <Plus size={18} />
             <span>New Seller Onboarding</span>
           </button>
@@ -937,7 +951,20 @@ export default function SellerDocuments() {
                       </span>
                     </div>
 
-                    <div style={{ display: "flex", gap: "8px" }}>
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="btn-luxury-cancel"
+                        style={{ padding: "6px 11px", fontSize: "12px", display: "inline-flex", alignItems: "center", gap: "5px", color: "#b45309", borderColor: "#fde68a", background: "#fffbeb" }}
+                        onClick={() =>
+                          setRevealTargetSeller({
+                            sellerId: selectedVault.sellerId || selectedVault.id,
+                            sellerName: selectedVault.companyName || selectedVault.name,
+                          })
+                        }
+                      >
+                        <Eye size={13} /> Show full details
+                      </button>
                       <button
                         className="btn-bulk-action success"
                         onClick={() => handleBulkApprove(selectedVault.sellerId)}
@@ -1145,8 +1172,20 @@ export default function SellerDocuments() {
                       </div>
                       <div className="input-field-wrap">
                         <label>Phase 3: Settlement Status</label>
-                        <div style={{ padding: "8px 12px", background: "#f8fafc", borderRadius: "8px", fontSize: "12.5px" }}>
-                          {selectedVault.bankName} • A/C: {selectedVault.accountNumber} • IFSC: {selectedVault.ifscCode}
+                        <div style={{ padding: "8px 12px", background: "#f8fafc", borderRadius: "8px", fontSize: "12.5px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                          <span>{selectedVault.bankName || "—"} • A/C: {selectedVault.accountNumber || "—"} • IFSC: {selectedVault.ifscCode || "—"}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRevealTargetSeller({
+                                sellerId: selectedVault.sellerId || selectedVault.id,
+                                sellerName: selectedVault.companyName || selectedVault.name,
+                              })
+                            }
+                            style={{ background: "none", border: "none", color: "#d97706", fontWeight: 700, fontSize: "11.5px", cursor: "pointer", whiteSpace: "nowrap" }}
+                          >
+                            Show full details
+                          </button>
                         </div>
                       </div>
                       <div className="input-field-wrap">
@@ -1162,25 +1201,40 @@ export default function SellerDocuments() {
 
               {activeInspectorTab === "bank" && (
                 <div className="form-section-card">
-                  <div className="section-card-title">
-                    <CreditCard size={16} /> Settlement Bank Account Details (Phase 3)
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 14, flexWrap: "wrap" }}>
+                    <div className="section-card-title" style={{ margin: 0 }}>
+                      <CreditCard size={16} /> Settlement Bank Account Details (Phase 3)
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-luxury-submit"
+                      style={{ fontSize: "11.5px", padding: "6px 12px", display: "inline-flex", alignItems: "center", gap: 5 }}
+                      onClick={() =>
+                        setRevealTargetSeller({
+                          sellerId: selectedVault.sellerId || selectedVault.id,
+                          sellerName: selectedVault.companyName || selectedVault.name,
+                        })
+                      }
+                    >
+                      <Eye size={13} /> Show full details
+                    </button>
                   </div>
                   <div className="luxury-form-grid">
                     <div className="input-field-wrap">
                       <label>Bank Name</label>
-                      <input readOnly value={selectedVault.bankName || "HDFC Bank"} />
+                      <input readOnly value={selectedVault.bankName || "—"} />
                     </div>
                     <div className="input-field-wrap">
                       <label>Account Holder Name</label>
-                      <input readOnly value={selectedVault.accountHolderName || selectedVault.companyName || selectedVault.name} />
+                      <input readOnly value={selectedVault.accountHolderName || selectedVault.companyName || selectedVault.name || "—"} />
                     </div>
                     <div className="input-field-wrap">
-                      <label>Account Number</label>
-                      <input readOnly value={selectedVault.accountNumber || "50200049281920"} className="font-mono" />
+                      <label>Account Number (Masked)</label>
+                      <input readOnly value={selectedVault.accountNumber || "—"} className="font-mono" />
                     </div>
                     <div className="input-field-wrap">
                       <label>IFSC Code</label>
-                      <input readOnly value={selectedVault.ifscCode || "HDFC0001234"} className="font-mono" />
+                      <input readOnly value={selectedVault.ifscCode || "—"} className="font-mono" />
                     </div>
                     <div className="input-field-wrap">
                       <label>Account Type</label>
@@ -1193,7 +1247,7 @@ export default function SellerDocuments() {
 
             {/* Footer */}
             <div className="luxury-modal-footer">
-              <button className="btn-luxury-cancel" onClick={() => setSelectedVault(null)}>
+              <button className="btn-luxury-cancel" onClick={() => { setSelectedVault(null); setRevealTargetSeller(null); }}>
                 Close Vault
               </button>
             </div>
@@ -1394,6 +1448,23 @@ export default function SellerDocuments() {
             {/* Body */}
             <form onSubmit={handleNextWizardStep}>
               <div className="luxury-modal-body">
+                {wizardError && (
+                  <div
+                    role="alert"
+                    style={{
+                      padding: "10px 14px",
+                      marginBottom: "14px",
+                      borderRadius: "8px",
+                      background: "#fef2f2",
+                      border: "1px solid #fecaca",
+                      color: "#b91c1c",
+                      fontSize: "12.5px",
+                      fontWeight: 600,
+                    }}
+                  >
+                    {wizardError}
+                  </div>
+                )}
                 {wizardStep === 1 && (
                   <div className="form-section-card">
                     <div className="section-card-title">
@@ -1651,6 +1722,13 @@ export default function SellerDocuments() {
           </div>
         </div>
       )}
+
+      <RevealSellerDetailsModal
+        isOpen={Boolean(revealTargetSeller)}
+        sellerId={revealTargetSeller?.sellerId}
+        sellerName={revealTargetSeller?.sellerName}
+        onClose={() => setRevealTargetSeller(null)}
+      />
     </div>
   );
 }

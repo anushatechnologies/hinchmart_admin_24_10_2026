@@ -389,7 +389,7 @@ export default function Riders({ defaultTab = "fleet" }) {
           </div>
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <h1>Rider & Fleet Operations</h1>
+              <h1>Riders & Fleet</h1>
               <span className="riders-portal-tag">
                 <Radio size={12} className="spin-slow" /> Live Dispatch
               </span>

@@ -38,6 +38,7 @@ import {
   getSellerPayoutLedgers,
   reverseSellerPayout,
   disburseSellerPayout,
+  getPaymentStatusBadgeClass,
 } from "../api/paymentApi";
 import { topupCustomerWallet } from "../api/walletApi";
 import { subscribeDataUpdate } from "../api/dataStore";
@@ -202,6 +203,7 @@ export default function Payments() {
       pending: payments.filter((p) => (p.status || p.paymentStatus || "").toUpperCase() === "PENDING").length,
       failed: payments.filter((p) => (p.status || p.paymentStatus || "").toUpperCase() === "FAILED").length,
       refunded: payments.filter((p) => (p.status || p.paymentStatus || "").toUpperCase() === "REFUNDED").length,
+      expired: payments.filter((p) => (p.status || p.paymentStatus || "").toUpperCase() === "EXPIRED").length,
     };
   }, [payments]);
 
@@ -473,6 +475,14 @@ export default function Payments() {
               <span className="stat-pill-label">Refunded</span>
               <strong className="stat-pill-value">{counts.refunded}</strong>
             </div>
+
+            <div
+              className={`stat-pill inactive ${statusFilter === "EXPIRED" ? "active-pill" : ""}`}
+              onClick={() => setStatusFilter("EXPIRED")}
+            >
+              <span className="stat-pill-label">Expired</span>
+              <strong className="stat-pill-value">{counts.expired}</strong>
+            </div>
           </div>
 
           {/* Advanced Filter Drawer */}
@@ -492,6 +502,7 @@ export default function Payments() {
                     <option value="PENDING">Pending Authorization</option>
                     <option value="FAILED">Failed / Rejected</option>
                     <option value="REFUNDED">Refunded</option>
+                    <option value="EXPIRED">Expired</option>
                   </select>
                 </div>
 
@@ -550,9 +561,9 @@ export default function Payments() {
 
           {/* Transactions Table Card */}
           <div className="content-card">
-            <div className="search-filter-bar">
-              <div className="search-input-wrapper">
-                <Search size={16} className="search-icon" />
+            <div className="table-toolbar">
+              <div className="search-input" style={{ maxWidth: 480 }}>
+                <Search size={18} />
                 <input
                   type="text"
                   placeholder="Search by Payment ID, Order No, Customer, Razorpay ID, UPI VPA, Bank..."
@@ -560,8 +571,29 @@ export default function Payments() {
                   onChange={(e) => setSearch(e.target.value)}
                 />
                 {search && (
-                  <button className="search-clear" onClick={() => setSearch("")}>
+                  <button
+                    type="button"
+                    className="search-clear"
+                    onClick={() => setSearch("")}
+                    aria-label="Clear search"
+                  >
                     ×
+                  </button>
+                )}
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12.5, color: "#64748b" }}>
+                <span>
+                  Showing <strong>{filteredPayments.length}</strong> of <strong>{payments.length}</strong> transactions
+                </span>
+                {(search || hasActiveFilters) && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: "5px 10px", fontSize: 12 }}
+                    onClick={handleClearFilters}
+                  >
+                    <RotateCcw size={12} /> Reset
                   </button>
                 )}
               </div>
@@ -604,7 +636,6 @@ export default function Payments() {
                         const id = p.paymentId || p.id;
                         const status = (p.status || p.paymentStatus || "PENDING").toUpperCase();
                         const isCaptured = status === "CAPTURED" || status === "SUCCESS" || status === "PAID";
-                        const isRefunded = status === "REFUNDED";
 
                         return (
                           <tr key={id}>
@@ -703,17 +734,7 @@ export default function Payments() {
                               </strong>
                             </td>
                             <td>
-                              <span
-                                className={`status-badge-glow ${
-                                  isCaptured
-                                    ? "status-delivered"
-                                    : status === "FAILED"
-                                    ? "status-blocked"
-                                    : isRefunded
-                                    ? "status-inactive"
-                                    : "status-pending"
-                                }`}
-                              >
+                              <span className={`status-badge-glow ${getPaymentStatusBadgeClass(status)}`}>
                                 <span className="status-dot"></span>
                                 {p.status || p.paymentStatus || "PENDING"}
                               </span>
@@ -989,16 +1010,9 @@ export default function Payments() {
 
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <span
-                  className={`status-badge-glow ${
-                    (selectedPayment.status || selectedPayment.paymentStatus || "").toUpperCase() === "CAPTURED" ||
-                    (selectedPayment.status || selectedPayment.paymentStatus || "").toUpperCase() === "SUCCESS"
-                      ? "status-delivered"
-                      : (selectedPayment.status || selectedPayment.paymentStatus || "").toUpperCase() === "REFUNDED"
-                      ? "status-inactive"
-                      : (selectedPayment.status || selectedPayment.paymentStatus || "").toUpperCase() === "FAILED"
-                      ? "status-blocked"
-                      : "status-pending"
-                  }`}
+                  className={`status-badge-glow ${getPaymentStatusBadgeClass(
+                    selectedPayment.status || selectedPayment.paymentStatus || "PENDING"
+                  )}`}
                 >
                   <span className="status-dot"></span>
                   {selectedPayment.status || selectedPayment.paymentStatus || "PENDING"}
@@ -1328,14 +1342,9 @@ export default function Payments() {
                             </td>
                             <td>
                               <span
-                                className={`status-badge-glow ${
-                                  (rec.status || rec.paymentStatus || "").toUpperCase() === "CAPTURED" ||
-                                  (rec.status || rec.paymentStatus || "").toUpperCase() === "SUCCESS"
-                                    ? "status-delivered"
-                                    : (rec.status || rec.paymentStatus || "").toUpperCase() === "REFUNDED"
-                                    ? "status-inactive"
-                                    : "status-pending"
-                                }`}
+                                className={`status-badge-glow ${getPaymentStatusBadgeClass(
+                                  rec.status || rec.paymentStatus
+                                )}`}
                               >
                                 <span className="status-dot"></span>
                                 {rec.status || rec.paymentStatus}

@@ -30,7 +30,7 @@ export const normalizeSeller = (seller = {}) => {
   const ownerName = seller.name || seller.ownerName || seller.proprietor || businessName || "";
   const gstin = seller.gstin || seller.gst || seller.gstNumber || "";
   const pan = seller.panNumber || seller.pan || "";
-  const aadhaar = seller.aadhaarNumber || seller.aadhaar || "";
+  const aadhaar = seller.aadhaarNumber || seller.aadhaarMasked || seller.aadhaar_masked || seller.aadhaar || "";
   
   const rawStatus = (seller.status || "").toUpperCase();
   const rawApproval = (seller.approvalStatus || seller.approval_status || seller.kycStatus || seller.kyc_status || "").toUpperCase();
@@ -84,12 +84,13 @@ export const normalizeSeller = (seller = {}) => {
     gstNumber: gstin,
     panNumber: pan,
     aadhaarNumber: aadhaar,
+    aadhaarMasked: seller.aadhaarMasked || seller.aadhaar_masked || aadhaar,
     city: seller.city || "",
     state: seller.state || "",
     address: seller.businessAddress || seller.address || "",
     pincode: seller.pincode || "",
     bankName: seller.bankName || "",
-    accountNumber: seller.accountNumber || "—",
+    accountNumber: seller.accountNumber || seller.maskedAccountNumber || "—",
     ifscCode: seller.ifscCode || "—",
     status: finalStatus,
     approvalStatus: finalApprovalStatus,
@@ -580,6 +581,51 @@ export const getSellerStore = async (sellerId) => {
   }
 };
 
+/**
+ * Reveal unmasked PAN & bank account details for a seller (audit-logged).
+ * POST /api/admin/sellers/{sellerId}/reveal-sensitive
+ * Never caches or persists revealed values.
+ */
+export const revealSellerSensitiveDetails = async (sellerId, reason) => {
+  const sid = String(sellerId ?? "").replace(/^sel_/, "").trim();
+  if (!sid) {
+    throw Object.assign(new Error("Seller ID is required."), { statusCode: 400 });
+  }
+
+  const cleanReason = String(reason || "").trim().slice(0, 500);
+  if (cleanReason.length < 5) {
+    throw Object.assign(
+      new Error("A reason (at least 5 characters) is required to reveal seller details"),
+      { statusCode: 400 }
+    );
+  }
+
+  try {
+    const res = await api.post(
+      `/admin/sellers/${encodeURIComponent(sid)}/reveal-sensitive`,
+      { reason: cleanReason },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+
+    const body = res?.data;
+    if (!body?.success) {
+      throw Object.assign(
+        new Error(body?.message || "Could not reveal seller details"),
+        { statusCode: body?.statusCode || res?.status }
+      );
+    }
+
+    return body.data;
+  } catch (err) {
+    const status = err?.statusCode || err?.response?.status;
+    if (status === 401 || status === 403) {
+      throw Object.assign(new Error("Not allowed"), { statusCode: status });
+    }
+    const serverMsg = err?.response?.data?.message || err?.message || "Could not reveal seller details";
+    throw Object.assign(new Error(serverMsg), { statusCode: status });
+  }
+};
+
 export default {
   getSellers,
   getPendingSellers,
@@ -596,5 +642,6 @@ export default {
   deleteSeller,
   deleteBulkSellers,
   getSellerStore,
+  revealSellerSensitiveDetails,
 };
 

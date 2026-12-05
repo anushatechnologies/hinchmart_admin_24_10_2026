@@ -87,10 +87,7 @@ export default function Coupons() {
   const loadData = async (showSpinner = true) => {
     try {
       if (showSpinner) setLoading(true);
-      const res = await getCoupons({
-        search,
-        active: statusFilter === "ACTIVE" ? true : statusFilter === "INACTIVE" ? false : undefined,
-      });
+      const res = await getCoupons();
       setCoupons(res.content || []);
     } catch (err) {
       console.error(err);
@@ -108,7 +105,7 @@ export default function Coupons() {
       }
     });
     return unsub;
-  }, [statusFilter]);
+  }, []);
 
   // Metric Computations
   const metrics = useMemo(() => {
@@ -315,7 +312,7 @@ export default function Coupons() {
       {/* Page Header */}
       <div className="page-header">
         <div>
-          <h1>Coupon & Discount Management</h1>
+          <h1>Platform Coupons</h1>
           <p>Create promotional vouchers, configure percentage/flat rebates, and track redemption audit trails</p>
         </div>
 
@@ -376,55 +373,88 @@ export default function Coupons() {
 
       {/* Search & Filter Toolbar */}
       <div className="coupon-controls-strip">
-        <div className="coupon-search-box">
-          <Search size={16} className="search-icon" />
-          <input
-            type="text"
-            placeholder="Search coupon code, title, or keywords..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          {search && (
-            <button className="search-clear" onClick={() => setSearch("")}>
-              ×
-            </button>
-          )}
+        <div className="coupon-controls-top">
+          <div className="coupon-search-box">
+            <Search size={16} className="search-icon" />
+            <input
+              type="text"
+              placeholder="Search coupon code, title, or keywords..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {search && (
+              <button
+                type="button"
+                className="search-clear"
+                onClick={() => setSearch("")}
+                aria-label="Clear search"
+              >
+                ×
+              </button>
+            )}
+          </div>
+
+          <div className="coupon-toolbar-right">
+            <span className="coupon-results-count">
+              Showing <strong>{filteredCoupons.length}</strong> of <strong>{coupons.length}</strong> coupons
+            </span>
+
+            {(search || statusFilter !== "ALL") && (
+              <button
+                type="button"
+                className="btn-ticket-action"
+                onClick={() => {
+                  setSearch("");
+                  setStatusFilter("ALL");
+                }}
+              >
+                Reset
+              </button>
+            )}
+
+            <div className="coupon-view-toggle" role="group" aria-label="View mode">
+              <button
+                type="button"
+                className={`btn-ticket-action ${viewMode === "grid" ? "primary" : ""}`}
+                onClick={() => setViewMode("grid")}
+                title="Ticket Grid View"
+              >
+                <LayoutGrid size={15} />
+                <span>Grid</span>
+              </button>
+              <button
+                type="button"
+                className={`btn-ticket-action ${viewMode === "table" ? "primary" : ""}`}
+                onClick={() => setViewMode("table")}
+                title="Table View"
+              >
+                <TableIcon size={15} />
+                <span>Table</span>
+              </button>
+            </div>
+          </div>
         </div>
 
-        <div className="filter-tabs" style={{ margin: 0 }}>
-          {[
-            { id: "ALL", label: "All Coupons" },
-            { id: "ACTIVE", label: "Active" },
-            { id: "INACTIVE", label: "Inactive" },
-            { id: "PERCENTAGE", label: "Percentage %" },
-            { id: "FIXED_AMOUNT", label: "Flat ₹ Off" },
-            { id: "FIRST_ORDER", label: "First Order Only" },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              className={`filter-tab ${statusFilter === tab.id ? "active" : ""}`}
-              onClick={() => setStatusFilter(tab.id)}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        <div style={{ display: "flex", gap: "6px" }}>
-          <button
-            className={`btn-ticket-action ${viewMode === "grid" ? "primary" : ""}`}
-            onClick={() => setViewMode("grid")}
-            title="Ticket Grid View"
-          >
-            <LayoutGrid size={15} />
-          </button>
-          <button
-            className={`btn-ticket-action ${viewMode === "table" ? "primary" : ""}`}
-            onClick={() => setViewMode("table")}
-            title="Table View"
-          >
-            <TableIcon size={15} />
-          </button>
+        <div className="coupon-controls-filters">
+          <div className="filter-tabs" style={{ margin: 0 }}>
+            {[
+              { id: "ALL", label: "All Coupons" },
+              { id: "ACTIVE", label: "Active" },
+              { id: "INACTIVE", label: "Inactive" },
+              { id: "PERCENTAGE", label: "Percentage %" },
+              { id: "FIXED_AMOUNT", label: "Flat ₹ Off" },
+              { id: "FIRST_ORDER", label: "First Order Only" },
+            ].map((tab) => (
+              <button
+                type="button"
+                key={tab.id}
+                className={`filter-tab ${statusFilter === tab.id ? "active" : ""}`}
+                onClick={() => setStatusFilter(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

@@ -249,10 +249,10 @@ export default function CommissionRules() {
       <div className="page-header">
         <div>
           <div className="breadcrumb" style={{ marginBottom: "6px" }}>
-            <span>Admin</span> / <span>Commerce</span> / <span>Holding Fee Rules</span>
+            <span>Admin</span> / <span>Commerce</span> / <span>Holding &amp; Commission</span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            <h1 style={{ margin: 0 }}>Holding Fee & Commission Rules</h1>
+            <h1 style={{ margin: 0 }}>Holding &amp; Commission</h1>
             <span
               style={{
                 background: "#f0fdf4",
@@ -359,72 +359,77 @@ export default function CommissionRules() {
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="filter-card" style={{ marginBottom: "20px" }}>
-        <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", alignItems: "center" }}>
+      <div className="content-card" style={{ marginBottom: "20px" }}>
+        <div className="table-toolbar commission-toolbar">
           {/* Search */}
-          <div className="search-input-wrapper" style={{ flex: "1 1 240px", minWidth: "220px" }}>
-            <Search size={16} className="search-icon" />
+          <div className="search-input" style={{ maxWidth: "440px" }}>
+            <Search size={16} />
             <input
               type="text"
               placeholder="Search category, rule ID, or rate..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="search-input"
             />
             {search && (
               <button
                 type="button"
-                className="clear-search-btn"
+                className="search-clear"
                 onClick={() => setSearch("")}
+                aria-label="Clear search"
               >
-                <X size={14} />
+                ×
               </button>
             )}
           </div>
 
-          {/* Scope / Category Filter */}
-          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-            <Filter size={15} style={{ color: "#64748b" }} />
-            <select
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-              className="filter-select"
-            >
-              <option value="ALL">All Rule Scopes</option>
-              <option value="GLOBAL">Global Fallback Only</option>
-              {categories.map((cat) => (
-                <option key={cat.id || cat.categoryId} value={cat.id || cat.categoryId}>
-                  {cat.name}
-                </option>
-              ))}
-            </select>
+          <div className="commission-filter-controls">
+            {/* Scope / Category Filter */}
+            <div className="commission-filter-box">
+              <Filter size={15} />
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="commission-filter-select"
+              >
+                <option value="ALL">All Rule Scopes</option>
+                <option value="GLOBAL">Global Fallback Only</option>
+                {categories.map((cat) => (
+                  <option key={cat.id || cat.categoryId} value={cat.id || cat.categoryId}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Status Filter */}
+            <div className="commission-filter-box">
+              <Filter size={15} />
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="commission-filter-select"
+              >
+                <option value="ALL">All Statuses</option>
+                <option value="ACTIVE">Active Only</option>
+                <option value="INACTIVE">Inactive / Expired</option>
+              </select>
+            </div>
+
+            {(search || categoryFilter !== "ALL" || statusFilter !== "ALL") && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => {
+                  setSearch("");
+                  setCategoryFilter("ALL");
+                  setStatusFilter("ALL");
+                }}
+                style={{ padding: "8px 12px", fontSize: "13px" }}
+              >
+                Reset Filters
+              </button>
+            )}
           </div>
-
-          {/* Status Filter */}
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="filter-select"
-          >
-            <option value="ALL">All Statuses</option>
-            <option value="ACTIVE">Active Only</option>
-            <option value="INACTIVE">Inactive / Expired</option>
-          </select>
-
-          {(search || categoryFilter !== "ALL" || statusFilter !== "ALL") && (
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => {
-                setSearch("");
-                setCategoryFilter("ALL");
-                setStatusFilter("ALL");
-              }}
-              style={{ fontSize: "13px", color: "#64748b" }}
-            >
-              Reset Filters
-            </button>
-          )}
         </div>
       </div>
 

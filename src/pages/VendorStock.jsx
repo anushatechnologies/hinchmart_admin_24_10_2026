@@ -97,6 +97,10 @@ export default function VendorStock() {
       if (storeRes.status === "fulfilled" && storeRes.value) {
         const rawStores = Array.isArray(storeRes.value?.stores)
           ? storeRes.value.stores
+          : Array.isArray(storeRes.value?.content)
+          ? storeRes.value.content
+          : Array.isArray(storeRes.value?.data)
+          ? storeRes.value.data
           : (Array.isArray(storeRes.value) ? storeRes.value : []);
         const nonPlatform = (rawStores || []).filter((s) => Number(s.id || s.storeId) !== 1);
         setVendorStores(nonPlatform);
@@ -124,16 +128,29 @@ export default function VendorStock() {
     });
   }, [hinchStoreProducts, inventoryRows]);
 
-  // Search filtered rows
+  // Search & dropdown filtered rows
   const displayedRows = useMemo(() => {
-    if (!search.trim()) return inventoryRows;
     const q = search.trim().toLowerCase();
-    return inventoryRows.filter((r) =>
-      (r.productTitle || "").toLowerCase().includes(q) ||
-      (r.vendorStoreName || "").toLowerCase().includes(q) ||
-      (r.vendorSellerName || "").toLowerCase().includes(q)
-    );
-  }, [inventoryRows, search]);
+    return inventoryRows.filter((r) => {
+      if (selectedProductFilter !== "ALL" && String(r.productId) !== String(selectedProductFilter)) {
+        return false;
+      }
+      if (selectedStoreFilter !== "ALL" && String(r.vendorStoreId) !== String(selectedStoreFilter)) {
+        return false;
+      }
+      if (selectedActiveFilter !== "ALL" && Boolean(r.isActive) !== (selectedActiveFilter === "true")) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        (r.productTitle || "").toLowerCase().includes(q) ||
+        (r.vendorStoreName || "").toLowerCase().includes(q) ||
+        (r.vendorSellerName || "").toLowerCase().includes(q) ||
+        String(r.productId || "").toLowerCase().includes(q) ||
+        String(r.vendorStoreId || "").toLowerCase().includes(q)
+      );
+    });
+  }, [inventoryRows, search, selectedProductFilter, selectedStoreFilter, selectedActiveFilter]);
 
   // Metrics
   const metrics = useMemo(() => {
@@ -223,7 +240,7 @@ export default function VendorStock() {
       {/* Page Header */}
       <div className="page-header">
         <div>
-          <h1>Vendor Consignment Stock (HinchStore)</h1>
+          <h1>Vendor Consignment Stock</h1>
           <p>
             Manage vendor store physical allocation for platform HinchStore products. Customers purchase only from active vendor stock.
           </p>

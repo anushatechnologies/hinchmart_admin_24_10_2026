@@ -1,14 +1,19 @@
 import { useState, useEffect } from "react";
-import { Link } from "react-router-dom";
-import { Save, User, Bell, Shield, Globe, Palette, Moon, Sun, Monitor, Check, Percent, ArrowRight } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
+import { Save, User, Bell, Shield, Globe, Palette, Moon, Sun, Monitor, Check, Percent, ArrowRight, Truck } from "lucide-react";
 import { useToast } from "../components/ToastContext";
 import { getStoredAppearance, applyAppearance, getSystemTheme, initThemeSystemListener } from "../utils/themeUtils";
 import { getActiveGlobalHoldingFeeRate, createCommissionRule } from "../api/commissionRuleApi";
+import { getDeliveryFeeSettings } from "../api/deliveryFeeApi";
+import DeliveryFeeSettingsPanel from "../components/DeliveryFeeSettingsPanel";
 import "../styles/pages.css";
 
 export default function Settings() {
   const toast = useToast();
-  const [activeTab, setActiveTab] = useState("profile");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTab = searchParams.get("tab") || "profile";
+  const [activeTab, setActiveTab] = useState(initialTab);
+  const [deliveryFeeConfigured, setDeliveryFeeConfigured] = useState(true);
   const [savedAt, setSavedAt] = useState(null);
   const [passwords, setPasswords] = useState({ current: "", next: "", confirm: "" });
   const [security, setSecurity] = useState({ twoFactor: true, sessionAlerts: true });
@@ -24,7 +29,30 @@ export default function Settings() {
         }
       })
       .catch(() => {});
+
+    getDeliveryFeeSettings()
+      .then((data) => {
+        if (data && typeof data.configured === "boolean") {
+          setDeliveryFeeConfigured(data.configured);
+        }
+      })
+      .catch(() => {});
+
+    const onDeliveryFeeUpdated = (e) => {
+      if (e?.detail && typeof e.detail.configured === "boolean") {
+        setDeliveryFeeConfigured(e.detail.configured);
+      }
+    };
+    window.addEventListener("hinchmart:delivery_fee_updated", onDeliveryFeeUpdated);
+    return () => window.removeEventListener("hinchmart:delivery_fee_updated", onDeliveryFeeUpdated);
   }, []);
+
+  useEffect(() => {
+    const tabParam = searchParams.get("tab");
+    if (tabParam && tabParam !== activeTab) {
+      setActiveTab(tabParam);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     applyAppearance(appearance);
@@ -149,42 +177,68 @@ export default function Settings() {
   const tabs = [
     { id: "profile", label: "Profile", icon: User },
     { id: "platform", label: "Platform", icon: Globe },
+    { id: "delivery-fee", label: "Delivery fee", icon: Truck, alert: !deliveryFeeConfigured },
     { id: "notifications", label: "Notifications", icon: Bell },
     { id: "security", label: "Security", icon: Shield },
     { id: "appearance", label: "Appearance", icon: Palette },
   ];
+
+  const handleSelectTab = (tabId) => {
+    setActiveTab(tabId);
+    setSearchParams(tabId === "profile" ? {} : { tab: tabId }, { replace: true });
+  };
 
   return (
     <div>
       <div className="page-header">
         <div>
           <h1>System Preferences & Configuration</h1>
-          <p>Manage administrator credentials, marketplace commission rules, notification streams & styling</p>
+          <p>Manage administrator credentials, delivery fee rules, marketplace commission rules, notification streams & styling</p>
         </div>
-        <button className="primary-button" onClick={handleSave}>
-          <Save size={16} />
-          <span>Save Changes</span>
-        </button>
+        {activeTab !== "delivery-fee" && (
+          <button className="primary-button" onClick={handleSave}>
+            <Save size={16} />
+            <span>Save Changes</span>
+          </button>
+        )}
       </div>
 
-      <div className="settings-status-strip">
-        <span className="settings-status-dot"></span>
-        <strong>Console configuration</strong>
-        <span>All changes stay local until you save.</span>
-        {savedAt && <time>Last saved {savedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>}
-      </div>
+      {activeTab !== "delivery-fee" && (
+        <div className="settings-status-strip">
+          <span className="settings-status-dot"></span>
+          <strong>Console configuration</strong>
+          <span>All changes stay local until you save.</span>
+          {savedAt && <time>Last saved {savedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>}
+        </div>
+      )}
 
       <div className="settings-layout">
         {/* Settings Tabs */}
         <div className="settings-tabs">
-          {tabs.map(({ id, label, icon: Icon }) => (
+          {tabs.map(({ id, label, icon: Icon, alert }) => (
             <button
               key={id}
               className={`settings-tab ${activeTab === id ? "active" : ""}`}
-              onClick={() => setActiveTab(id)}
+              onClick={() => handleSelectTab(id)}
             >
               <Icon size={18} />
               <span>{label}</span>
+              {alert && (
+                <span
+                  style={{
+                    marginLeft: "auto",
+                    fontSize: 10,
+                    fontWeight: 800,
+                    padding: "2px 6px",
+                    borderRadius: 999,
+                    background: "#fef2f2",
+                    color: "#dc2626",
+                    border: "1px solid #fecaca",
+                  }}
+                >
+                  Setup
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -346,6 +400,21 @@ export default function Settings() {
                     </label>
                   </div>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "delivery-fee" && (
+            <div className="settings-section">
+              <div className="settings-section-heading">
+                <div>
+                  <h3>Delivery Fee Settings</h3>
+                  <p className="text-muted">Flat-rate per-store shipment fee and free delivery threshold</p>
+                </div>
+                <span className="settings-section-index">DELIVERY FEE</span>
+              </div>
+              <div style={{ marginTop: 18 }}>
+                <DeliveryFeeSettingsPanel onStatusChange={setDeliveryFeeConfigured} />
               </div>
             </div>
           )}

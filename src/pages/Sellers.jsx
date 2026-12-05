@@ -45,6 +45,7 @@ import {
   deleteBulkSellers,
 } from "../api/sellerApi";
 import { getSellerVault, verifyDocument, uploadAndAttachSellerDocument } from "../api/sellerDocumentApi";
+import RevealSellerDetailsModal from "../components/RevealSellerDetailsModal";
 import { getProducts, getAdminProducts } from "../api/productApi";
 import { subscribeDataUpdate } from "../api/dataStore";
 import { useToast } from "../components/ToastContext";
@@ -70,6 +71,7 @@ export default function Sellers() {
   const [rejectModalSeller, setRejectModalSeller] = useState(null);
   const [rejectReason, setRejectReason] = useState("");
   const [selectedIds, setSelectedIds] = useState([]);
+  const [revealTargetSeller, setRevealTargetSeller] = useState(null);
 
   // Fetch live Statutory Compliance Documents Vault when inspecting seller profile
   useEffect(() => {
@@ -89,6 +91,7 @@ export default function Sellers() {
       }
     } else {
       setSelectedSellerVault(null);
+      setRevealTargetSeller(null);
     }
   }, [selectedSeller]);
 
@@ -1057,26 +1060,89 @@ export default function Sellers() {
                 </div>
               </div>
 
+              {/* Masked Sensitive KYC & Bank Settlement Credentials */}
+              <div className="form-section-card">
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 14, flexWrap: "wrap" }}>
+                  <div className="section-card-title" style={{ margin: 0 }}>
+                    <ShieldCheck size={14} style={{ color: "#d97706" }} /> Masked KYC &amp; Bank Settlement Details
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-luxury-submit"
+                    style={{ fontSize: 11.5, padding: "6px 12px", display: "inline-flex", alignItems: "center", gap: 5 }}
+                    onClick={() =>
+                      setRevealTargetSeller({
+                        sellerId: selectedSeller.sellerId || selectedSeller.id || selectedSeller._id,
+                        sellerName: selectedSeller.businessName || selectedSeller.name || "Merchant",
+                      })
+                    }
+                  >
+                    <Eye size={13} /> Show full details
+                  </button>
+                </div>
+                <div className="luxury-form-grid">
+                  <div className="input-field-wrap">
+                    <label>PAN Number (Masked)</label>
+                    <div className="font-mono" style={{ padding: "9px 13px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 9, fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
+                      {selectedSellerVault?.panNumber || selectedSeller.panNumber || selectedSeller.pan || "—"}
+                    </div>
+                  </div>
+                  <div className="input-field-wrap">
+                    <label>Aadhaar (Masked)</label>
+                    <div className="font-mono" style={{ padding: "9px 13px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 9, fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
+                      {selectedSellerVault?.aadhaarMasked || selectedSellerVault?.aadhaarNumber || selectedSeller.aadhaarMasked || selectedSeller.aadhaarNumber || selectedSeller.aadhaar || "—"}
+                    </div>
+                  </div>
+                  <div className="input-field-wrap">
+                    <label>Account Number (Masked)</label>
+                    <div className="font-mono" style={{ padding: "9px 13px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 9, fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
+                      {selectedSellerVault?.accountNumber || selectedSeller.accountNumber || "—"}
+                    </div>
+                  </div>
+                  <div className="input-field-wrap">
+                    <label>IFSC Code</label>
+                    <div className="font-mono" style={{ padding: "9px 13px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 9, fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
+                      {selectedSellerVault?.ifscCode || selectedSeller.ifscCode || "—"}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               {/* ============================================================
                   STATUTORY KYC & COMPLIANCE DOCUMENTS SECTION
                   Endpoint: GET /api/seller/onboarding/{sellerId}/vault
                   ============================================================ */}
               <div className="form-section-card">
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, flexWrap: "wrap", gap: 8 }}>
                   <div className="section-card-title" style={{ margin: 0 }}>
                     <Shield size={14} style={{ color: "#059669" }} /> Statutory KYC & Compliance Documents
                   </div>
-                  <button
-                    type="button"
-                    className="btn-luxury-cancel"
-                    style={{ fontSize: 11, padding: "5px 10px", display: "flex", alignItems: "center", gap: 5 }}
-                    onClick={() => {
-                      setSelectedSeller(null);
-                      navigate("/admin/seller-documents");
-                    }}
-                  >
-                    <ExternalLink size={12} /> Open Full Compliance Vault
-                  </button>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn-luxury-cancel"
+                      style={{ fontSize: 11, padding: "5px 10px", display: "flex", alignItems: "center", gap: 5, color: "#b45309", borderColor: "#fde68a", background: "#fffbeb" }}
+                      onClick={() =>
+                        setRevealTargetSeller({
+                          sellerId: selectedSeller.sellerId || selectedSeller.id || selectedSeller._id,
+                          sellerName: selectedSeller.businessName || selectedSeller.name || "Merchant",
+                        })
+                      }
+                    >
+                      <Eye size={12} /> Show full details
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-luxury-cancel"
+                      style={{ fontSize: 11, padding: "5px 10px", display: "flex", alignItems: "center", gap: 5 }}
+                      onClick={() => {
+                        setSelectedSeller(null);
+                        navigate("/admin/seller-documents");
+                      }}
+                    >
+                      <ExternalLink size={12} /> Open Full Compliance Vault
+                    </button>
+                  </div>
                 </div>
 
                 {loadingVault ? (
@@ -1101,7 +1167,7 @@ export default function Sellers() {
                             {
                               documentType: "AADHAAR",
                               title: "Aadhaar Card",
-                              documentNumber: selectedSeller.aadhaarNumber || selectedSeller.aadhaar || "—",
+                              documentNumber: selectedSeller.aadhaarMasked || selectedSeller.aadhaarNumber || selectedSeller.aadhaar || "—",
                               isUploaded: Boolean(selectedSeller.aadhaarUrl || selectedSeller.aadhaarFileUrl),
                               fileUrl: selectedSeller.aadhaarUrl || selectedSeller.aadhaarFileUrl || null,
                               status: selectedSeller.verificationStatus === "VERIFIED" ? "Verified" : "Not Uploaded",
@@ -1117,7 +1183,7 @@ export default function Sellers() {
                             {
                               documentType: "CANCELLED_CHEQUE",
                               title: "Bank Proof / Cancelled Cheque",
-                              documentNumber: selectedSeller.accountNumber ? `A/C ${selectedSeller.accountNumber}` : "—",
+                              documentNumber: selectedSeller.accountNumber && selectedSeller.accountNumber !== "—" ? `A/C ${selectedSeller.accountNumber}` : "—",
                               isUploaded: Boolean(selectedSeller.bankProofUrl || selectedSeller.chequeUrl),
                               fileUrl: selectedSeller.bankProofUrl || selectedSeller.chequeUrl || null,
                               status: selectedSeller.verificationStatus === "VERIFIED" ? "Verified" : "Not Uploaded",
@@ -1770,6 +1836,13 @@ export default function Sellers() {
           </div>
         </div>
       )}
+
+      <RevealSellerDetailsModal
+        isOpen={Boolean(revealTargetSeller)}
+        sellerId={revealTargetSeller?.sellerId}
+        sellerName={revealTargetSeller?.sellerName}
+        onClose={() => setRevealTargetSeller(null)}
+      />
     </div>
   );
 }

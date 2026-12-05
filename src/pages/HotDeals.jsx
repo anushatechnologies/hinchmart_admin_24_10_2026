@@ -504,7 +504,7 @@ export default function HotDeals() {
             <Flame size={14} className="text-orange-500" />
             Promotions & Merchandising
           </span>
-          <h1 className="hot-deals-title">Hot Deals Management</h1>
+          <h1 className="hot-deals-title">Hot Deals</h1>
           <p className="hot-deals-subtitle">
             Curate and spotlight flagship products on the buyer homepage Hot Deals carousel.
           </p>

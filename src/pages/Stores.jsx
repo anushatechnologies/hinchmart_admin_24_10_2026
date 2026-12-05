@@ -111,10 +111,10 @@ export default function Stores() {
         <div>
           <div className="page-title" style={{ display: "flex", alignItems: "center", gap: "10px" }}>
             <Store size={26} color="#FF6500" />
-            <h1 style={{ margin: 0, fontSize: "24px", fontWeight: 800 }}>Marketplace Stores & Hubs</h1>
+            <h1 style={{ margin: 0, fontSize: "24px", fontWeight: 800 }}>Marketplace Stores</h1>
           </div>
           <p className="page-subtitle" style={{ margin: "4px 0 0", color: "#64748B", fontSize: "14px" }}>
-            Admin governance of multi-vendor storefronts, delivery radiuses, commission rates, and compliance status.
+            Admin directory of multi-vendor storefronts, delivery radiuses, commission rates, and compliance status.
           </p>
         </div>
 
@@ -142,7 +142,7 @@ export default function Stores() {
               <Store size={22} />
             </div>
           </div>
-          <div style={{ fontSize: "12px", color: "#64748B", marginTop: "8px" }}>Provisioned supplier hubs</div>
+          <div style={{ fontSize: "12px", color: "#64748B", marginTop: "8px" }}>Registered marketplace storefronts</div>
         </div>
 
         <div className="stat-card" style={{ background: "#ffffff", padding: "18px 20px", borderRadius: "12px", border: "1px solid #E2E8F0" }}>

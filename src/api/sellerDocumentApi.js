@@ -222,6 +222,17 @@ export const maskDocNumber = (type, number) => {
   return clean;
 };
 
+const shouldRethrowOnboardingError = (err) => {
+  const status = err?.response?.status;
+  return Boolean(status && status >= 400 && status < 500 && status !== 404);
+};
+
+const extractOnboardingError = (err, fallback) => {
+  const status = err?.response?.status;
+  const msg = err?.response?.data?.message || err?.message || fallback;
+  return Object.assign(new Error(msg), { statusCode: status });
+};
+
 /**
  * PHASE 1 — REGISTRATION & KYC
  * POST /api/sellers/onboarding/step1-personal or /step1-personal
@@ -244,12 +255,18 @@ export const step1Personal = async (data) => {
 
   try {
     const res = await api.post("/sellers/onboarding/step1-personal", data);
-    if (res.data?.sellerId) return res.data;
-  } catch {
+    if (res.data?.sellerId || res.data?.data?.sellerId) return res.data?.data || res.data;
+  } catch (primaryErr) {
+    if (shouldRethrowOnboardingError(primaryErr)) {
+      throw extractOnboardingError(primaryErr, "Failed to save Phase 1 details.");
+    }
     try {
       const res = await api.post("/step1-personal", data);
-      if (res.data?.sellerId) return res.data;
+      if (res.data?.sellerId || res.data?.data?.sellerId) return res.data?.data || res.data;
     } catch (err) {
+      if (shouldRethrowOnboardingError(err)) {
+        throw extractOnboardingError(err, "Failed to save Phase 1 details.");
+      }
       console.warn("Backend /step1-personal offline, updating local data store:", err?.message);
     }
   }
@@ -270,11 +287,17 @@ export const step2Business = async (sellerId, data) => {
   try {
     const res = await api.post(`/sellers/onboarding/${sellerId}/step2-business`, data);
     if (res.data) return res.data;
-  } catch {
+  } catch (primaryErr) {
+    if (shouldRethrowOnboardingError(primaryErr)) {
+      throw extractOnboardingError(primaryErr, "Failed to save Phase 2 business details.");
+    }
     try {
       const res = await api.post(`/${sellerId}/step2-business`, data);
       if (res.data) return res.data;
     } catch (err) {
+      if (shouldRethrowOnboardingError(err)) {
+        throw extractOnboardingError(err, "Failed to save Phase 2 business details.");
+      }
       console.warn(`Backend step2-business offline, updating local data store:`, err?.message);
     }
   }
@@ -309,11 +332,17 @@ export const step3Bank = async (sellerId, data) => {
   try {
     const res = await api.post(`/sellers/onboarding/${sellerId}/step3-bank`, data);
     if (res.data) return res.data;
-  } catch {
+  } catch (primaryErr) {
+    if (shouldRethrowOnboardingError(primaryErr)) {
+      throw extractOnboardingError(primaryErr, "Failed to save Phase 3 bank details.");
+    }
     try {
       const res = await api.post(`/${sellerId}/step3-bank`, data);
       if (res.data) return res.data;
     } catch (err) {
+      if (shouldRethrowOnboardingError(err)) {
+        throw extractOnboardingError(err, "Failed to save Phase 3 bank details.");
+      }
       console.warn(`Backend step3-bank offline, updating local data store:`, err?.message);
     }
   }
@@ -776,7 +805,7 @@ export const normalizeSellerDocuments = (seller = {}) => {
   const rawPanVal = seller.panNumber || seller.pan_number || (isFileString(seller.pan) ? "" : seller.pan) || parsedKyc?.panNumber || (isFileString(parsedKyc?.pan) ? "" : parsedKyc?.pan) || "";
   const panNum = isFileString(rawPanVal) ? "" : rawPanVal;
 
-  const rawAadhaarVal = seller.aadhaarNumber || seller.aadhaar_number || (isFileString(seller.aadhaar) ? "" : seller.aadhaar) || parsedKyc?.aadhaarNumber || (isFileString(parsedKyc?.aadhaar) ? "" : parsedKyc?.aadhaar) || "";
+  const rawAadhaarVal = seller.aadhaarNumber || seller.aadhaar_number || seller.aadhaarMasked || seller.aadhaar_masked || (isFileString(seller.aadhaar) ? "" : seller.aadhaar) || parsedKyc?.aadhaarNumber || parsedKyc?.aadhaarMasked || (isFileString(parsedKyc?.aadhaar) ? "" : parsedKyc?.aadhaar) || "";
   const aadhaarNum = isFileString(rawAadhaarVal) ? "" : rawAadhaarVal;
 
   const rawGstVal = (isFileString(seller.gstin) ? "" : seller.gstin) || (isFileString(seller.gst) ? "" : seller.gst) || seller.gstNumber || seller.gst_number || (isFileString(parsedKyc?.gstin) ? "" : parsedKyc?.gstin) || (isFileString(parsedKyc?.gst) ? "" : parsedKyc?.gst) || "";
@@ -1252,7 +1281,13 @@ export const getSellerVault = async (sellerId, fallbackSeller = null) => {
     phone: mergedSeller.phone,
     gstin: mergedSeller.gstin || mergedSeller.gst || mergedSeller.gstNumber,
     panNumber: mergedSeller.panNumber || mergedSeller.pan,
-    aadhaarNumber: mergedSeller.aadhaarNumber || mergedSeller.aadhaar,
+    aadhaarNumber: mergedSeller.aadhaarNumber || mergedSeller.aadhaarMasked || mergedSeller.aadhaar_masked || mergedSeller.aadhaar,
+    aadhaarMasked: mergedSeller.aadhaarMasked || mergedSeller.aadhaar_masked || mergedSeller.aadhaarNumber || mergedSeller.aadhaar,
+    bankName: mergedSeller.bankName || "",
+    accountHolderName: mergedSeller.accountHolderName || "",
+    accountNumber: mergedSeller.accountNumber || mergedSeller.maskedAccountNumber || "",
+    ifscCode: mergedSeller.ifscCode || "",
+    accountType: mergedSeller.accountType || "",
     onboardingStatus: mergedSeller.onboardingStatus || "COMPLETED",
     ...statusMetrics,
     documents: normalizedDocs,
@@ -1568,7 +1603,9 @@ export const getAllSellerVaults = async () => {
       name: seller.name || seller.ownerName || "Merchant Owner",
       gstin: seller.gstin || seller.gst || seller.gstNumber || "",
       panNumber: seller.panNumber || seller.pan || "",
-      aadhaarNumber: seller.aadhaarNumber || seller.aadhaar || "",
+      aadhaarNumber: seller.aadhaarNumber || seller.aadhaarMasked || seller.aadhaar_masked || seller.aadhaar || "",
+      aadhaarMasked: seller.aadhaarMasked || seller.aadhaar_masked || seller.aadhaarNumber || seller.aadhaar || "",
+      accountNumber: seller.accountNumber || seller.maskedAccountNumber || "",
       documents: normalizedDocs,
       vaultMetrics: metrics,
     };

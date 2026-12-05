@@ -46,6 +46,7 @@ import { getAdminCustomerTickets } from "../api/customerTicketApi";
 import { getTickets } from "../api/ticketApi";
 import { getPendingRefunds } from "../api/refundApi";
 import { getRiderApplications } from "../api/riderApi";
+import { getDeliveryFeeSettings } from "../api/deliveryFeeApi";
 
 export default function Sidebar({
   collapsed = false,
@@ -71,6 +72,7 @@ export default function Sidebar({
     pendingRefunds: 0,
     pendingRiderApplications: 0,
   }));
+  const [deliveryFeeConfigured, setDeliveryFeeConfigured] = useState(true);
 
   useEffect(() => {
     let mounted = true;
@@ -94,6 +96,7 @@ export default function Sidebar({
           customerTicketsData,
           refundsData,
           riderAppsData,
+          deliveryFeeData,
         ] = await Promise.allSettled([
           getBuyers(),
           getSellers(),
@@ -106,9 +109,14 @@ export default function Sidebar({
           getAdminCustomerTickets({ status: "OPEN", limit: 5 }),
           getPendingRefunds(),
           getRiderApplications({ status: "PENDING" }),
+          getDeliveryFeeSettings(),
         ]);
 
         if (!mounted) return;
+
+        if (deliveryFeeData.status === "fulfilled" && deliveryFeeData.value) {
+          setDeliveryFeeConfigured(Boolean(deliveryFeeData.value.configured));
+        }
 
         const buyersCount =
           buyersData.status === "fulfilled" && Array.isArray(buyersData.value)
@@ -199,10 +207,17 @@ export default function Sidebar({
     const unsubscribe = subscribeDataUpdate(() => {
       refreshCounts();
     });
+    const onDeliveryFeeUpdated = (e) => {
+      if (e?.detail && typeof e.detail.configured === "boolean") {
+        setDeliveryFeeConfigured(e.detail.configured);
+      }
+    };
+    window.addEventListener("hinchmart:delivery_fee_updated", onDeliveryFeeUpdated);
 
     return () => {
       mounted = false;
       unsubscribe();
+      window.removeEventListener("hinchmart:delivery_fee_updated", onDeliveryFeeUpdated);
     };
   }, []);
 
@@ -228,7 +243,7 @@ export default function Sidebar({
         title: "SUPPORT & TICKETS",
         items: [
           {
-            name: "Support Tickets",
+            name: "Customer Tickets",
             path: "/admin/tickets",
             icon: LifeBuoy,
             badge: counts.customerTickets > 0 ? counts.customerTickets : null,
@@ -287,7 +302,6 @@ export default function Sidebar({
             badgeType: "orange",
           },
           { name: "Shipments & Logistics", path: "/admin/shipments", icon: Truck },
-          { name: "Fulfillment Hubs", path: "/admin/hubs", icon: Building2 },
           {
             name: "Riders & Fleet",
             path: "/admin/riders",
@@ -296,13 +310,19 @@ export default function Sidebar({
             badgeType: "orange",
           },
           { name: "Pincode Serviceability", path: "/admin/pincodes", icon: MapPin },
-          { name: "Delivery Pricing", path: "/admin/delivery-pricing", icon: Route },
+          {
+            name: "Delivery Fee",
+            path: "/admin/settings/delivery-fee",
+            icon: Route,
+            badge: !deliveryFeeConfigured ? "!" : null,
+            badgeType: "red",
+          },
           { name: "Reports & Analytics", path: "/admin/reports", icon: BarChart3 },
           { name: "Settings", path: "/admin/settings", icon: Settings },
         ],
       },
     ],
-    [counts]
+    [counts, deliveryFeeConfigured]
   );
 
   const handleNavClick = () => {
@@ -330,6 +350,9 @@ export default function Sidebar({
         location.pathname === "/admin" ||
         location.pathname === "/admin/"
       );
+    }
+    if (path === "/admin/settings") {
+      return location.pathname === "/admin/settings";
     }
     return location.pathname === path || location.pathname.startsWith(path + "/");
   };

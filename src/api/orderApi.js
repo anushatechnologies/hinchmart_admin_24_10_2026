@@ -127,7 +127,9 @@ export const normalizeOrder = (order) => {
 
   // Order lifecycle & payment status
   const orderStatus = (order.orderStatus || order.status || order.order_status || "PLACED").toUpperCase();
-  const paymentStatus = (order.paymentStatus || order.payment_status || "PAID").toUpperCase();
+  const rawPaymentMethod = order.paymentMethod || order.payment_method || "RAZORPAY";
+  const defaultPaymentStatus = String(rawPaymentMethod).toUpperCase() === "COD" ? "PENDING" : "PAID";
+  const paymentStatus = (order.paymentStatus || order.payment_status || defaultPaymentStatus).toUpperCase();
 
   return {
     ...order,
@@ -160,10 +162,16 @@ export const normalizeOrder = (order) => {
     freightCharge: Number(order.freightCharge || order.deliveryCharge || 0),
     craneUnloadingCharge: Number(order.craneUnloadingCharge || 0),
     totalWeightKg: Number(order.totalWeightKg || items.reduce((w, it) => w + (it.weightKg || 0), 0)),
-    paymentMethod: order.paymentMethod || order.payment_method || "RAZORPAY",
+    paymentMethod: rawPaymentMethod,
     paymentStatus,
     orderStatus,
     status: orderStatus,
+    codCollectionOutcome: order.codCollectionOutcome || order.outcome || null,
+    expectedAmount: order.expectedAmount ?? null,
+    collectedAmount: order.collectedAmount ?? null,
+    collectionMethod: order.collectionMethod || null,
+    collectedAt: order.collectedAt || null,
+    collectedBy: order.collectedBy || null,
     poNumber: order.poNumber || order.po_number || null,
     deliveryLocation,
     deliverySlot: order.deliverySlot || "MORNING_8AM_12PM",
@@ -394,7 +402,11 @@ export const updateOrderStatus = async (id, statusOrPayload) => {
         break;
       }
     } catch (err) {
-      console.warn(`[Orders Status API] ${ep.method.toUpperCase()} ${ep.url} notice:`, err?.response?.status || err?.message);
+      const status = err?.response?.status;
+      console.warn(`[Orders Status API] ${ep.method.toUpperCase()} ${ep.url} notice:`, status || err?.message);
+      if (status === 400 || status === 401 || status === 403 || status === 404 || status === 409) {
+        throw err;
+      }
     }
   }
 
@@ -586,26 +598,36 @@ export const cancelOrder = async (id, { location = "Admin Panel", description = 
       cancelledData = res.data?.data || res.data;
       break;
     } catch (postErr) {
+      const postStatus = postErr?.response?.status;
+      if (postStatus === 400 || postStatus === 401 || postStatus === 403 || postStatus === 404 || postStatus === 409) {
+        throw postErr;
+      }
       try {
         const patchRes = await api.patch(ep, payload);
         cancelledData = patchRes.data?.data || patchRes.data;
         break;
       } catch (patchErr) {
+        const patchStatus = patchErr?.response?.status;
         console.warn(`POST/PATCH ${ep} notice:`, patchErr?.message);
+        if (patchStatus === 400 || patchStatus === 401 || patchStatus === 403 || patchStatus === 404 || patchStatus === 409) {
+          throw patchErr;
+        }
       }
     }
   }
 
+  const resolvedPaymentStatus = (cancelledData?.paymentStatus || "REFUND_PENDING").toUpperCase();
   const updatedOrder = {
-    orderId: id,
+    ...(cancelledData && typeof cancelledData === "object" ? cancelledData : {}),
+    orderId: cancelledData?.orderId ?? id,
     orderNumber: cancelledData?.orderNumber || `ORD-${id}`,
-    orderStatus: "CANCELLED",
-    status: "CANCELLED",
-    paymentStatus: cancelledData?.paymentStatus || "REFUND_PENDING",
+    orderStatus: (cancelledData?.orderStatus || "CANCELLED").toUpperCase(),
+    status: (cancelledData?.orderStatus || "CANCELLED").toUpperCase(),
+    paymentStatus: resolvedPaymentStatus,
     totalAmount: Number(cancelledData?.totalAmount || 0),
     cancelReason: payload.description,
     cancelLocation: payload.location,
-    updatedAt: new Date().toISOString(),
+    updatedAt: cancelledData?.updatedAt || new Date().toISOString(),
   };
 
   try {
@@ -613,12 +635,141 @@ export const cancelOrder = async (id, { location = "Admin Panel", description = 
   } catch {}
 
   dispatchDataUpdate("orders", "CANCEL", updatedOrder);
-  dispatchDataUpdate("orders", "UPDATE", { id, orderStatus: "CANCELLED", status: "CANCELLED", paymentStatus: "REFUND_PENDING" });
-  dispatchDataUpdate("payments", "REFUND", { orderId: id, status: "REFUND_PENDING" });
+  dispatchDataUpdate("orders", "UPDATE", {
+    id,
+    orderStatus: updatedOrder.orderStatus,
+    status: updatedOrder.status,
+    paymentStatus: resolvedPaymentStatus,
+  });
+  if (resolvedPaymentStatus !== "NOT_COLLECTED") {
+    dispatchDataUpdate("payments", "REFUND", { orderId: id, status: resolvedPaymentStatus });
+  }
   invalidateRequest("orders");
   invalidateRequest("payments");
 
   return updatedOrder;
+};
+
+const COD_AMOUNT_RE = /^\d+(\.\d{1,2})?$/;
+
+/**
+ * Returns true when an order is eligible for recording COD cash collection
+ * (paymentMethod is COD, orderStatus is DELIVERED, and paymentStatus is not PAID).
+ */
+export const canRecordCodCollection = (order) => {
+  if (!order) return false;
+  const method = String(order.paymentMethod || order.payment_method || "").trim().toUpperCase();
+  const orderStatus = String(order.orderStatus || order.status || "").trim().toUpperCase();
+  const paymentStatus = String(order.paymentStatus || order.payment || order.payment_status || "").trim().toUpperCase();
+  return method === "COD" && orderStatus === "DELIVERED" && paymentStatus !== "PAID";
+};
+
+/**
+ * Returns true when a COD collection has been recorded with a mismatched amount (flagged for review).
+ */
+export const isCodCollectionFlagged = (order) => {
+  if (!order) return false;
+  const outcome = String(order.codCollectionOutcome || order.outcome || "").trim().toUpperCase();
+  const paymentStatus = String(order.paymentStatus || order.payment || order.payment_status || "").trim().toUpperCase();
+  if (outcome === "FLAGGED") return true;
+  return Boolean(order.collectedAt) && paymentStatus !== "PAID";
+};
+
+/**
+ * Merges a COD collection API response onto an existing order object.
+ */
+export const applyCodCollectionResult = (order, result) => {
+  if (!order) return result || null;
+  if (!result) return order;
+  const nextPaymentStatus = String(result.paymentStatus || order.paymentStatus || "PENDING").toUpperCase();
+  const nextOrderStatus = String(result.orderStatus || order.orderStatus || order.status || "DELIVERED").toUpperCase();
+  return {
+    ...order,
+    orderStatus: nextOrderStatus,
+    status: nextOrderStatus,
+    paymentStatus: nextPaymentStatus,
+    codCollectionOutcome: result.outcome || order.codCollectionOutcome || null,
+    expectedAmount: result.expectedAmount ?? order.expectedAmount ?? order.totalAmount,
+    collectedAmount: result.collectedAmount ?? order.collectedAmount,
+    collectionMethod: result.collectionMethod ?? order.collectionMethod,
+    collectedAt: result.collectedAt ?? order.collectedAt,
+    collectedBy: result.collectedBy ?? order.collectedBy,
+    codCollectionMessage: result.message || order.codCollectionMessage || "",
+  };
+};
+
+/**
+ * Validates COD cash collection input against backend rules before submitting.
+ */
+export const validateCodCollectionInput = ({ amount, method }) => {
+  const rawAmount = amount === null || amount === undefined ? "" : String(amount).trim();
+  if (rawAmount === "") return "amount is required";
+  const num = Number(rawAmount);
+  if (Number.isNaN(num)) return "amount must be a valid number";
+  if (num < 0) return "amount must not be negative";
+  if (!COD_AMOUNT_RE.test(rawAmount)) return "amount must have at most 2 decimals";
+
+  const normalizedMethod = String(method || "").trim().toUpperCase();
+  if (normalizedMethod !== "CASH" && normalizedMethod !== "UPI") {
+    return "method must be CASH or UPI";
+  }
+  return null;
+};
+
+/**
+ * 8. Mark COD Cash Collected (Admin Only)
+ * Method: POST
+ * Endpoint: /api/admin/orders/{orderId}/cod-collected
+ * Body: { "amount": 2004.82, "method": "CASH" | "UPI" }
+ */
+export const recordCodCollected = async (orderId, { amount, method }) => {
+  const validationError = validateCodCollectionInput({ amount, method });
+  if (validationError) {
+    const err = new Error(validationError);
+    err.isValidationError = true;
+    throw err;
+  }
+
+  const payload = {
+    amount: Number(amount),
+    method: String(method).trim().toUpperCase(),
+  };
+
+  const response = await api.post(`/admin/orders/${encodeURIComponent(orderId)}/cod-collected`, payload);
+  const raw = response.data;
+  const data = raw?.data !== undefined ? raw.data : raw;
+  const result = {
+    ...(data && typeof data === "object" ? data : {}),
+    message: data?.message || raw?.message || "",
+  };
+
+  try {
+    const existing = dataStore.getOrderById(orderId);
+    if (existing && result.orderStatus) {
+      dataStore.updateOrderStatus(orderId, result.orderStatus);
+    }
+  } catch {}
+
+  dispatchDataUpdate("orders", "UPDATE", {
+    id: orderId,
+    orderId: result.orderId ?? orderId,
+    orderStatus: result.orderStatus,
+    status: result.orderStatus,
+    paymentStatus: result.paymentStatus,
+    collectedAmount: result.collectedAmount,
+    collectionMethod: result.collectionMethod,
+    collectedAt: result.collectedAt,
+    collectedBy: result.collectedBy,
+    codCollectionOutcome: result.outcome,
+  });
+  dispatchDataUpdate("payments", "UPDATE", {
+    orderId: result.orderId ?? orderId,
+    status: result.paymentStatus,
+  });
+  invalidateRequest("orders");
+  invalidateRequest("payments");
+
+  return result;
 };
 
 /**
@@ -655,6 +806,11 @@ export default {
   previewOrderInvoicePdf,
   getOrderInvoicePdfBlob,
   cancelOrder,
+  recordCodCollected,
+  canRecordCodCollection,
+  isCodCollectionFlagged,
+  applyCodCollectionResult,
+  validateCodCollectionInput,
   createOrder,
   normalizeOrder,
 };

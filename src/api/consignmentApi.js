@@ -36,11 +36,49 @@ const saveLocalInventory = (rows) => {
 
 const SEED_ROWS = [];
 
+const filterConsignmentRows = (rows, { productId, vendorStoreId, isActive } = {}) => {
+  let filtered = [...rows];
+  if (productId && productId !== "ALL") {
+    filtered = filtered.filter((r) => String(r.productId) === String(productId));
+  }
+  if (vendorStoreId && vendorStoreId !== "ALL") {
+    filtered = filtered.filter((r) => String(r.vendorStoreId) === String(vendorStoreId));
+  }
+  if (isActive !== undefined && isActive !== "ALL") {
+    const expectedActive = String(isActive) === "true";
+    filtered = filtered.filter((r) => Boolean(r.isActive) === expectedActive);
+  }
+  return filtered;
+};
+
+const extractRowsFromResponse = (payload) => {
+  const data = payload?.data || payload?.items || payload?.inventory || payload;
+  if (data && Array.isArray(data.rows || data.content)) {
+    const rawRows = data.rows || data.content;
+    return {
+      rows: rawRows.map(normalizeConsignmentRow),
+      totalCount: Number(data.totalCount || data.total || data.count || rawRows.length),
+    };
+  }
+  if (Array.isArray(data)) {
+    return {
+      rows: data.map(normalizeConsignmentRow),
+      totalCount: data.length,
+    };
+  }
+  return null;
+};
+
 /**
  * 1. List Consignment Inventory Rows
  * GET /api/admin/hinch-store/inventory?page={page}&limit={limit}
  */
 export const getConsignmentInventory = async ({ page = 1, limit = 20, productId, vendorStoreId, isActive } = {}) => {
+  const hasFilter =
+    (productId && productId !== "ALL") ||
+    (vendorStoreId && vendorStoreId !== "ALL") ||
+    (isActive !== undefined && isActive !== "ALL");
+
   const params = new URLSearchParams();
   if (page) params.set("page", String(page));
   if (limit) params.set("limit", String(limit));
@@ -48,37 +86,62 @@ export const getConsignmentInventory = async ({ page = 1, limit = 20, productId,
   if (vendorStoreId && vendorStoreId !== "ALL") params.set("vendorStoreId", String(vendorStoreId));
   if (isActive !== undefined && isActive !== "ALL") params.set("isActive", String(isActive));
 
-  const endpoints = [
-    `/admin/consignment-inventory?${params.toString()}`,
-    `/admin/hinch-store/inventory?${params.toString()}`,
+  const endpointBases = [
+    "/admin/consignment-inventory",
+    "/admin/hinch-store/inventory",
   ];
 
-  for (const ep of endpoints) {
+  for (const base of endpointBases) {
     try {
-      const res = await api.get(ep);
-      let data = res.data?.data || res.data?.items || res.data?.inventory || res.data;
-      if (data && Array.isArray(data.rows || data.content)) {
+      const res = await api.get(`${base}?${params.toString()}`);
+      const extracted = extractRowsFromResponse(res.data);
+      if (!extracted) continue;
+
+      let { rows: normalizedRows, totalCount } = extracted;
+
+      if (hasFilter) {
+        let filtered = filterConsignmentRows(normalizedRows, { productId, vendorStoreId, isActive });
+        const backendIgnoredFilters = filtered.length !== normalizedRows.length;
+
+        // If backend ignored filter query params and returned only one page of a larger list, fetch all rows and filter client-side
+        if (backendIgnoredFilters && totalCount > normalizedRows.length) {
+          try {
+            const allRes = await api.get(`${base}?page=1&limit=1000`);
+            const allExtracted = extractRowsFromResponse(allRes.data);
+            if (allExtracted) {
+              normalizedRows = allExtracted.rows;
+              filtered = filterConsignmentRows(normalizedRows, { productId, vendorStoreId, isActive });
+            }
+          } catch {}
+        }
+
+        const filteredTotal = backendIgnoredFilters ? filtered.length : totalCount;
+        const filteredPages = Math.max(1, Math.ceil(filteredTotal / limit));
+        const pagedRows =
+          backendIgnoredFilters && filtered.length > limit
+            ? filtered.slice((page - 1) * limit, page * limit)
+            : filtered;
+
         return {
-          rows: (data.rows || data.content).map(normalizeConsignmentRow),
-          pagination: {
-            page: Number(data.page || page),
-            limit: Number(data.limit || limit),
-            totalCount: Number(data.totalCount || data.total || data.count || (data.rows || data.content).length),
-            totalPages: Math.max(1, Math.ceil(Number(data.totalCount || data.total || 1) / limit)),
-          },
-        };
-      }
-      if (Array.isArray(data)) {
-        return {
-          rows: data.map(normalizeConsignmentRow),
+          rows: pagedRows,
           pagination: {
             page,
             limit,
-            totalCount: data.length,
-            totalPages: Math.max(1, Math.ceil(data.length / limit)),
+            totalCount: filteredTotal,
+            totalPages: filteredPages,
           },
         };
       }
+
+      return {
+        rows: normalizedRows,
+        pagination: {
+          page,
+          limit,
+          totalCount,
+          totalPages: Math.max(1, Math.ceil(totalCount / limit)),
+        },
+      };
     } catch (err) {
       if (err?.response?.status === 401) break;
       continue;
@@ -87,17 +150,7 @@ export const getConsignmentInventory = async ({ page = 1, limit = 20, productId,
 
   // Fallback to local storage cache
   let local = getLocalInventory();
-
-  let filtered = [...local];
-  if (productId && productId !== "ALL") {
-    filtered = filtered.filter((r) => String(r.productId) === String(productId));
-  }
-  if (vendorStoreId && vendorStoreId !== "ALL") {
-    filtered = filtered.filter((r) => String(r.vendorStoreId) === String(vendorStoreId));
-  }
-  if (isActive !== undefined && isActive !== "ALL") {
-    filtered = filtered.filter((r) => Boolean(r.isActive) === (String(isActive) === "true"));
-  }
+  const filtered = filterConsignmentRows(local, { productId, vendorStoreId, isActive });
 
   const totalCount = filtered.length;
   const totalPages = Math.max(1, Math.ceil(totalCount / limit));
@@ -240,18 +293,24 @@ export const normalizeConsignmentRow = (row) => {
   const reservedQty = Math.max(0, Number(row.reservedQty ?? row.reservedQuantity ?? 0));
   const availableQty = row.availableQty !== undefined ? Number(row.availableQty) : Math.max(0, qty - reservedQty);
 
+  const rawActive = row.isActive ?? row.is_active ?? row.active;
+  const resolvedIsActive =
+    rawActive !== undefined && rawActive !== null
+      ? (typeof rawActive === "string" ? rawActive.toLowerCase() === "true" : Boolean(rawActive))
+      : true;
+
   return {
     id,
-    productId: Number(row.productId ?? row.product_id),
-    productTitle: row.productTitle || row.product_title || row.productName || `Product #${row.productId}`,
-    vendorStoreId: Number(row.vendorStoreId ?? row.vendor_store_id ?? row.storeId),
-    vendorStoreName: row.vendorStoreName || row.vendor_store_name || row.storeName || `Vendor Store #${row.vendorStoreId}`,
+    productId: Number(row.productId ?? row.product_id ?? row.product?.productId ?? row.product?.id),
+    productTitle: row.productTitle || row.product_title || row.productName || row.product?.title || row.product?.name || `Product #${row.productId}`,
+    vendorStoreId: Number(row.vendorStoreId ?? row.vendor_store_id ?? row.storeId ?? row.vendorStore?.id ?? row.store?.id),
+    vendorStoreName: row.vendorStoreName || row.vendor_store_name || row.storeName || row.vendorStore?.name || row.store?.name || `Vendor Store #${row.vendorStoreId}`,
     vendorSellerId: Number(row.vendorSellerId ?? row.vendor_seller_id ?? row.sellerId ?? 1),
     vendorSellerName: row.vendorSellerName || row.vendor_seller_name || row.sellerName || "Vendor Merchant",
     qty,
     reservedQty,
     availableQty,
-    isActive: row.isActive !== undefined ? Boolean(row.isActive) : (row.is_active !== undefined ? Boolean(row.is_active) : true),
+    isActive: resolvedIsActive,
     createdAt: row.createdAt || row.created_at || new Date().toISOString(),
     updatedAt: row.updatedAt || row.updated_at || new Date().toISOString(),
   };

@@ -25,6 +25,27 @@ import "../styles/pincodes.css";
 const SERVICE_TYPES = ["STANDARD", "EXPRESS", "HEAVY_BULK"];
 const PAGE_LIMIT = 20;
 
+const LOCATION_REPLACEMENTS = [
+  [/\b(?:khaja\s*guda|khajaguda|kajaguda|khajaguda)\b/gi, "Khajaguda"],
+  [/\b(?:ranga\s*reddy|rangareddi|rangareddy|ranga\s*reddi)\b/gi, "Ranga Reddy"],
+];
+
+const normalizeLocationText = (value) => {
+  if (!value || typeof value !== "string") return "";
+  const collapsed = value.trim().replace(/\s+/g, " ");
+  if (!collapsed) return "";
+
+  let normalized = collapsed;
+  for (const [pattern, replacement] of LOCATION_REPLACEMENTS) {
+    normalized = normalized.replace(pattern, replacement);
+  }
+
+  return normalized.replace(/\b[a-z]+\b/g, (word) => {
+    if (word.length <= 2 && normalized !== word) return word;
+    return word.charAt(0).toUpperCase() + word.slice(1);
+  });
+};
+
 const createEmptyService = (serviceType) => ({
   serviceType,
   serviceable: false,
@@ -49,10 +70,10 @@ const createFormFromPincode = (pincode) => {
   return {
     ...form,
     pincode: pincode.pincode || "",
-    city: pincode.city || "",
-    district: pincode.district || "",
-    state: pincode.state || "",
-    country: pincode.country || "India",
+    city: normalizeLocationText(pincode.city),
+    district: normalizeLocationText(pincode.district),
+    state: normalizeLocationText(pincode.state),
+    country: normalizeLocationText(pincode.country || "India") || "India",
     active: pincode.active ?? true,
     services: SERVICE_TYPES.map((serviceType) => {
       const service = pincode.services?.find((item) => item.serviceType === serviceType);
@@ -71,7 +92,7 @@ const createFormFromPincode = (pincode) => {
 };
 
 const getListAndMeta = (payload, currentPage) => {
-  const items = Array.isArray(payload)
+  const rawItems = Array.isArray(payload)
     ? payload
     : Array.isArray(payload?.data)
       ? payload.data
@@ -80,6 +101,13 @@ const getListAndMeta = (payload, currentPage) => {
         : Array.isArray(payload?.content)
           ? payload.content
           : [];
+  const items = rawItems.map((item) => ({
+    ...item,
+    city: normalizeLocationText(item?.city),
+    district: normalizeLocationText(item?.district),
+    state: normalizeLocationText(item?.state),
+    country: item?.country ? normalizeLocationText(item.country) : item?.country,
+  }));
   const meta = payload?.meta || payload?.pagination || {};
   return {
     items,
@@ -206,10 +234,10 @@ export default function Pincodes() {
 
     const payload = {
       pincode: form.pincode.trim(),
-      city: form.city.trim(),
-      district: form.district.trim(),
-      state: form.state.trim(),
-      country: form.country.trim(),
+      city: normalizeLocationText(form.city),
+      district: normalizeLocationText(form.district),
+      state: normalizeLocationText(form.state),
+      country: normalizeLocationText(form.country),
       active: form.active,
       services: form.services.map(serializeService),
     };

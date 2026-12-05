@@ -167,7 +167,7 @@ export const getCoupons = async (params = {}) => {
       number: res.data?.data?.number ?? res.data?.number ?? 0,
     };
 
-    if (content.length > 0) {
+    if (queryParams.active === undefined && !queryParams.search && content.length > 0) {
       saveStoredCoupons(content);
     }
     return { content, meta };

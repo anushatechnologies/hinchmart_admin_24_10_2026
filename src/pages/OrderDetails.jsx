@@ -30,6 +30,7 @@ import {
   Navigation,
   Check,
   Plus,
+  Wallet,
 } from "lucide-react";
 import {
   getOrderById,
@@ -39,10 +40,14 @@ import {
   downloadOrderInvoice,
   previewOrderInvoicePdf,
   cancelOrder,
+  applyCodCollectionResult,
+  canRecordCodCollection,
+  isCodCollectionFlagged,
 } from "../api/orderApi";
 import { refundOrderPayment, getOrderPaymentStatus } from "../api/paymentApi";
 import dataStore from "../api/dataStore";
 import { useToast } from "../components/ToastContext";
+import CodCollectionModal, { CodCollectionStatusBanner } from "../components/CodCollectionModal";
 import "../styles/pages.css";
 
 const CARRIER_PRESETS = [
@@ -104,6 +109,12 @@ export default function OrderDetails() {
   const [orderPaymentTelemetry, setOrderPaymentTelemetry] = useState(null);
   const [refunding, setRefunding] = useState(false);
   const [downloadingInvoice, setDownloadingInvoice] = useState(false);
+  const [showCodModal, setShowCodModal] = useState(false);
+
+  const handleCodCollectionSuccess = async (result) => {
+    setOrder((prev) => applyCodCollectionResult(prev, result));
+    await Promise.allSettled([loadOrder(false), loadTracking()]);
+  };
 
   // Load Order (Endpoint #2: GET /api/admin/orders/{id})
   const loadOrder = async (showLoader = true) => {
@@ -203,6 +214,14 @@ export default function OrderDetails() {
   const handleUpdateLogistics = async (e) => {
     e?.preventDefault();
     try {
+      const currentMilestone = (order?.orderStatus || order?.status || "").toUpperCase();
+      if (logisticsForm.status.toUpperCase() === "DELIVERED") {
+        if (currentMilestone !== "DISPATCHED" && currentMilestone !== "IN_TRANSIT" && currentMilestone !== "OUT_FOR_DELIVERY") {
+          toast.warning("DELIVERED status is allowed only from DISPATCHED or IN_TRANSIT.");
+          return;
+        }
+      }
+
       setLogisticsUpdating(true);
       const payload = {
         status: logisticsForm.status,
@@ -212,7 +231,11 @@ export default function OrderDetails() {
         vehicleNumber: logisticsForm.vehicleNumber || "",
         driverName: logisticsForm.driverName || "",
         trackingNumber: logisticsForm.trackingNumber || "",
-        estimatedDelivery: logisticsForm.estimatedDelivery ? new Date(logisticsForm.estimatedDelivery).toISOString().slice(0, 19) : null,
+        estimatedDelivery: logisticsForm.estimatedDelivery
+          ? (logisticsForm.estimatedDelivery.length === 16
+              ? `${logisticsForm.estimatedDelivery}:00`
+              : logisticsForm.estimatedDelivery.slice(0, 19))
+          : null,
       };
 
       const updated = await updateOrderStatus(id, payload);
@@ -221,8 +244,8 @@ export default function OrderDetails() {
       setOrder((prev) => ({
         ...prev,
         ...updated,
-        orderStatus: logisticsForm.status,
-        status: logisticsForm.status,
+        orderStatus: updated?.orderStatus || logisticsForm.status,
+        status: updated?.orderStatus || logisticsForm.status,
       }));
       await loadOrder(false);
       await loadTracking();
@@ -239,17 +262,23 @@ export default function OrderDetails() {
     e?.preventDefault();
     try {
       setCancelling(true);
-      await cancelOrder(id, {
+      const cancelled = await cancelOrder(id, {
         location: cancelForm.location,
         description: cancelForm.description,
       });
-      toast.success(`Order #${id} cancelled. Auto-refund pipeline initiated!`);
+      const nextPaymentStatus = (cancelled?.paymentStatus || "REFUND_PENDING").toUpperCase();
+      toast.success(
+        nextPaymentStatus === "NOT_COLLECTED"
+          ? `Order #${id} cancelled. COD payment marked as NOT_COLLECTED.`
+          : `Order #${id} cancelled. Auto-refund pipeline initiated!`
+      );
       setShowCancelModal(false);
       setOrder((prev) => ({
         ...prev,
-        status: "CANCELLED",
-        orderStatus: "CANCELLED",
-        paymentStatus: "REFUND_PENDING",
+        ...cancelled,
+        status: cancelled?.orderStatus || "CANCELLED",
+        orderStatus: cancelled?.orderStatus || "CANCELLED",
+        paymentStatus: nextPaymentStatus,
       }));
       await loadOrder(false);
       await loadTracking();
@@ -390,6 +419,16 @@ export default function OrderDetails() {
           >
             <Truck size={15} /> Update Status & Logistics
           </button>
+
+          {canRecordCodCollection(order) && !isCodCollectionFlagged(order) && (
+            <button
+              className="primary-button"
+              onClick={() => setShowCodModal(true)}
+              style={{ padding: "7px 14px", fontSize: 12.5, display: "flex", alignItems: "center", gap: 6, background: "linear-gradient(135deg, #059669, #047857)", color: "#ffffff" }}
+            >
+              <Wallet size={15} /> Record cash collected
+            </button>
+          )}
 
           {/* Tax Invoice PDF Actions (Endpoint #6) */}
           <button
@@ -815,8 +854,10 @@ export default function OrderDetails() {
                 className={`status-badge-glow ${
                   currentPaymentStatus === "PAID" || currentPaymentStatus === "SUCCESS"
                     ? "status-delivered"
-                    : currentPaymentStatus === "REFUND_PENDING"
+                    : currentPaymentStatus === "PENDING" || currentPaymentStatus === "REFUND_PENDING"
                     ? "status-pending"
+                    : currentPaymentStatus === "NOT_COLLECTED"
+                    ? "status-inactive"
                     : currentPaymentStatus === "REFUNDED"
                     ? "status-inactive"
                     : "status-blocked"
@@ -826,6 +867,8 @@ export default function OrderDetails() {
                 {currentPaymentStatus}
               </span>
             </div>
+
+            <CodCollectionStatusBanner order={order} onRecordClick={() => setShowCodModal(true)} />
 
             {orderPaymentTelemetry && (
               <div style={{ background: "#f8fafc", padding: "10px 14px", borderRadius: 8, border: "1px solid #e2e8f0", marginTop: 8 }}>
@@ -837,7 +880,8 @@ export default function OrderDetails() {
             )}
 
             {/* Direct Gateway Refund Button */}
-            {(currentPaymentStatus === "PAID" || currentPaymentStatus === "CAPTURED") && (
+            {(currentPaymentStatus === "PAID" || currentPaymentStatus === "CAPTURED") &&
+              String(order.paymentMethod || "").toUpperCase() !== "COD" && (
               <div style={{ marginTop: 16 }}>
                 <button
                   className="btn-secondary"
@@ -903,7 +947,16 @@ export default function OrderDetails() {
                       <option value="LOADED">LOADED (Goods loaded on vehicle)</option>
                       <option value="DISPATCHED">DISPATCHED (Vehicle dispatched from facility)</option>
                       <option value="IN_TRANSIT">IN_TRANSIT (Linehaul transit active)</option>
-                      <option value="DELIVERED">DELIVERED (Delivered at jobsite)</option>
+                      <option
+                        value="DELIVERED"
+                        disabled={
+                          currentStatus !== "DISPATCHED" &&
+                          currentStatus !== "IN_TRANSIT" &&
+                          currentStatus !== "OUT_FOR_DELIVERY"
+                        }
+                      >
+                        DELIVERED (Delivered at jobsite)
+                      </option>
                     </select>
                   </div>
 
@@ -1081,6 +1134,12 @@ export default function OrderDetails() {
           </div>
         </div>
       )}
+      <CodCollectionModal
+        order={order}
+        isOpen={showCodModal}
+        onClose={() => setShowCodModal(false)}
+        onSuccess={handleCodCollectionSuccess}
+      />
     </div>
   );
 }
